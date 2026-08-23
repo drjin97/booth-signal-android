@@ -1,0 +1,71 @@
+package com.drjin.boothsignal
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = AppRepository(application)
+    private val database = BoothDatabase.get(application)
+    private val store = SettingsStore(application)
+    val events: StateFlow<List<BoothEvent>> = database.events().observeAll(BuildConfig.SOURCE_PAGE_ID)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val _settings = MutableStateFlow(store.read())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    init {
+        RefreshWorker.schedule(application, store.read())
+        viewModelScope.launch {
+            database.events().deleteDevelopmentTestEvents()
+            DownloadCoordinator.reconcile(application)
+            StoredDownloadRepair.run(application)
+        }
+    }
+
+    fun refresh() {
+        if (_refreshing.value) return
+        viewModelScope.launch {
+            _refreshing.value = true; _error.value = null
+            runCatching { repository.refresh(notify = false) }.onFailure { _error.value = it.message ?: "Refresh failed" }
+            _refreshing.value = false
+        }
+    }
+
+    fun setNotifications(value: Boolean) { store.setNotifications(value); _settings.update { it.copy(notifications = value) } }
+    fun setPeriodic(value: Boolean) { store.setPeriodic(value); _settings.update { it.copy(periodicRefresh = value) }; RefreshWorker.schedule(getApplication(), _settings.value) }
+    fun setWifiOnly(value: Boolean) { store.setWifiOnly(value); _settings.update { it.copy(wifiOnly = value) }; RefreshWorker.schedule(getApplication(), _settings.value) }
+    fun setAllowedIds(raw: String) {
+        val ids = raw.split(',', '\n', ' ', '\t').map(String::trim).filter { it.matches(Regex("[0-9]+")) }.toSet()
+        store.setAllowedBoothIds(ids); _settings.update { it.copy(allowedBoothIds = ids) }
+    }
+    fun setAutoDownload(value: Boolean) {
+        store.setAutoDownload(value); _settings.update { it.copy(autoDownload = value) }
+        if (value) viewModelScope.launch { events.value.filter { it.state() == LocalState.PENDING }.forEach { DownloadCoordinator.schedule(getApplication(), it) } }
+    }
+    fun setDownloadWifiOnly(value: Boolean) { store.setDownloadWifiOnly(value); _settings.update { it.copy(downloadWifiOnly = value) } }
+    fun setChargingOnly(value: Boolean) { store.setChargingOnly(value); _settings.update { it.copy(chargingOnly = value) } }
+    fun setSaveLocation(value: String?) { store.setSaveLocation(value); _settings.update { it.copy(saveLocation = value) } }
+    fun startDownload(event: BoothEvent) = DownloadCoordinator.schedule(getApplication(), event, force = true)
+    fun retryDownload(event: BoothEvent) = DownloadCoordinator.retry(getApplication(), event)
+    fun stopDownload(event: BoothEvent) = DownloadCoordinator.stop(getApplication(), event)
+    fun skip(event: BoothEvent) = viewModelScope.launch { database.events().setState(event.eventId, LocalState.SKIPPED.name) }
+    suspend fun find(id: String): BoothEvent? = database.events().find(id)
+    suspend fun markOpened(id: String) = database.events().setState(id, LocalState.OPENED.name)
+
+    fun openExternal(event: BoothEvent, activity: MainActivity) {
+        if (!BoothUrlValidator.isAllowed(event.productUrl)) return
+        viewModelScope.launch { markOpened(event.eventId) }
+        activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(event.productUrl)))
+    }
+}

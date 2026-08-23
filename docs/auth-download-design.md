@@ -1,0 +1,60 @@
+# Device-local BOOTH login and download extension
+
+This is an opt-in extension of the signal-only MVP. The server continues to
+publish only public event metadata; it never receives BOOTH cookies, download
+URLs, account IDs, or device IDs.
+
+## Login boundary
+
+The user signs in inside an app-owned WebView. Android WebView's private cookie
+store remains on the phone. The app provides an explicit “clear BOOTH session”
+action that calls `CookieManager.removeAllCookies` and clears WebView browsing
+data. No cookie value is written to logs, Room, the event API, analytics, or
+crash reports.
+
+The app must display a clear warning that the user is granting the app access to
+their BOOTH session and provide a stop/clear control before enabling automatic
+downloads.
+
+## Download boundary
+
+Only URLs whose parsed host is exactly `booth.pm` or `downloads.booth.pm`, scheme
+is HTTPS, port is the default/443, and which contain no userinfo or fragment may
+be opened or queued. AirDrop URLs, arbitrary redirect hosts, and server-provided
+download tokens are rejected. A resolved file URL is used only in memory to
+create a local download request; it is never sent to the server.
+
+Before resolving a file link, the client fetches the product page with the
+device-local session and requires a free/zero-price marker. A server event is a
+hint, not an authorization to download a paid item. Items that fail this check
+are marked `not_free` and are never queued.
+
+Events include a public `sourcePageId` (the server's source post identifier).
+Completed downloads with the same `sourcePageId` are grouped into a local ZIP
+on the phone. The ZIP contains only successfully downloaded files and is never
+uploaded to the signal server.
+
+The user chooses a local destination through Android's Storage Access Framework.
+The app records only a local tree URI and event/file state. It never requests
+broad storage access.
+
+## Background limitations
+
+WorkManager is best effort and Android may defer or stop work. A hidden WebView
+used to resolve a product page is inherently fragile across Android/WebView
+updates; if the page requires an interactive challenge, changed markup, or a
+fresh login, the event fails closed and asks the user to retry in the visible
+login screen. Active transfers use a foreground notification where required.
+
+Automatic download is disabled by default. Wi-Fi-only and charging-only
+constraints are opt-in. Each event has an idempotent local state transition and
+an explicit stop-all action.
+
+## Required tests
+
+- Cookies and download URLs never occur in outbound HTTP requests to the signal
+  server.
+- Host, scheme, port, userinfo, fragment, and redirect allowlists fail closed.
+- A repeated event cannot overwrite `opened`, `downloading`, or `completed`.
+- Work cancellation leaves a resumable `stopped`/`failed` local state.
+- No BOOTH credentials or cookie values appear in logs or persistent event rows.

@@ -1,0 +1,40 @@
+# BOOTH Signal Android
+
+BOOTH 한정 무료 상품 신호를 받아 휴대폰의 BOOTH 로그인 세션으로 저장하는 Android 클라이언트입니다.
+
+## 주요 기능
+
+- 디시인사이드 게시물별 무료 상품 피드와 BOOTH 썸네일 표시
+- WebView 최초 로그인 및 Android Keystore 기반 세션 보관
+- WorkManager·DownloadManager 기반 백그라운드 자동 다운로드
+- Wi-Fi 전용, 충전 중 다운로드, BOOTH ID 필터
+- 실패 시 회당 3회 재시도 후 10분 간격 재예약
+- 사용자 선택 폴더에 상품 ZIP과 미리보기 이미지 저장
+- 게시물 단위 로컬 묶음 ZIP 생성
+- 36시간 이벤트 보존과 백그라운드 동기화 감시
+- 한국어 UI, 라이트·다크 테마, 상품 상태 배지
+
+## 개인정보 보호
+
+- BOOTH 쿠키와 로그인 세션은 휴대폰 밖으로 전송하지 않습니다.
+- 피드 서버는 공개 이벤트 메타데이터만 제공합니다.
+- 다운로드 URL은 허용된 BOOTH HTTPS 호스트만 사용합니다.
+- 공개 BOOTH 상품 메타데이터 요청에는 로그인 쿠키를 첨부하지 않습니다.
+
+상세한 경계와 설계는 [`docs/security.md`](docs/security.md) 및
+[`docs/architecture.md`](docs/architecture.md)를 참고하세요.
+
+## 빌드
+
+Android Studio의 JBR 또는 JDK 17 이상이 필요합니다.
+
+```bash
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+```
+
+개발용 APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다.
+
+## 서버 계약
+
+기본 피드는 `GET https://wasans.cloud/api/booth-signal/v1/events`입니다. 서버 응답에는 이벤트 ID, BOOTH ID, 공개 상품 URL, 게시물 제목과 감지 시각만 포함되며 계정 정보·쿠키·다운로드 인증정보는 포함되지 않습니다.
