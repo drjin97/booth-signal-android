@@ -33,7 +33,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onInitialSetupComplete() {
+    fun onInitialSetupComplete(fromSetupFlow: Boolean = false) {
+        if (fromSetupFlow) {
+            store.setAutoDownload(true)
+            _settings.update { it.copy(autoDownload = true) }
+        }
         RefreshWorker.schedule(getApplication(), store.read())
         refresh()
     }

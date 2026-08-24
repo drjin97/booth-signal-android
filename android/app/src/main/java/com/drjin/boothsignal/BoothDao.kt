@@ -14,6 +14,9 @@ interface BoothDao {
     @Query("SELECT * FROM events WHERE eventId = :id LIMIT 1")
     suspend fun find(id: String): BoothEvent?
 
+    @Query("SELECT COUNT(*) FROM events WHERE (:sourcePageId = '' OR sourcePageId = :sourcePageId)")
+    suspend fun countForSource(sourcePageId: String): Int
+
     @Query("SELECT * FROM events WHERE localState = 'PENDING' ORDER BY detectedAt ASC, eventId ASC")
     suspend fun pending(): List<BoothEvent>
 

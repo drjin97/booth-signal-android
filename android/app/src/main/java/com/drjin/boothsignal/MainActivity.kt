@@ -122,9 +122,10 @@ class MainActivity : ComponentActivity() {
         if (initialSetupComplete) viewModel.refresh()
     }
 
-    fun syncInitialSetupState() {
+    fun syncInitialSetupState(fromSetupFlow: Boolean = false) {
         val complete = InitialSetup.isComplete(this)
-        if (complete && !initialSetupComplete) viewModel.onInitialSetupComplete()
+        if (complete && !initialSetupComplete) viewModel.onInitialSetupComplete(fromSetupFlow)
+        else if (complete && fromSetupFlow) viewModel.onInitialSetupComplete(fromSetupFlow)
         initialSetupComplete = complete
     }
 
@@ -168,11 +169,11 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
     var folderError by remember { mutableStateOf<String?>(null) }
     val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         batteryExempt = BatteryOptimizationHelper.isExempt(context)
-        activity.syncInitialSetupState()
+        activity.syncInitialSetupState(fromSetupFlow = true)
     }
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         hasBoothSession = BoothSessionStore(context).hasSession()
-        activity.syncInitialSetupState()
+        activity.syncInitialSetupState(fromSetupFlow = true)
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         uri?.let {
@@ -187,7 +188,7 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
                 folderError = null
                 saveLocation = it.toString()
                 vm.setSaveLocation(it.toString())
-                activity.syncInitialSetupState()
+                activity.syncInitialSetupState(fromSetupFlow = true)
             } else {
                 folderError = "폴더 쓰기 권한을 유지할 수 없습니다. 다른 폴더를 선택해 주세요."
             }

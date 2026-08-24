@@ -67,24 +67,29 @@ class AppRepository(private val context: Context) {
 
     suspend fun refresh(notify: Boolean): Int {
         val current = settings.read()
-        if (settings.needsFeedBaseline()) {
+        val baseline = settings.needsFeedBaseline() ||
+            (current.cursor != null && db.events().countForSource(BuildConfig.SOURCE_PAGE_ID) == 0)
+        val page = if (baseline) {
+            val baselineEvents = mutableListOf<BoothEvent>()
             var cursor: String? = null
             do {
-                val page = client.fetch(cursor)
-                val next = page.nextCursor
+                val nextPage = client.fetch(cursor)
+                baselineEvents += nextPage.events
+                val next = nextPage.nextCursor
                 if (next == null || next == cursor) {
                     cursor = next ?: cursor
                     break
                 }
                 cursor = next
-            } while (page.events.isNotEmpty())
-            // Moving from the test-scoped feed to production starts at "now".
-            // Keep completed history, but do not queue or display stale pending work.
+            } while (nextPage.events.isNotEmpty())
+            // A fresh install needs the baseline to populate the feed. Remove
+            // unfinished rows from an older feed scope, then insert the current
+            // baseline through the same path used by normal refreshes.
             db.events().deleteUnfinishedEvents()
-            settings.setCursor(cursor)
-            return 0
+            FeedPage(baselineEvents, cursor)
+        } else {
+            client.fetch(current.cursor)
         }
-        val page = client.fetch(current.cursor)
         val allowed = current.allowedBoothIds
         val incoming = page.events.filter { allowed.isEmpty() || it.boothId in allowed }
         val newEvents = incoming.filter { db.events().find(it.eventId) == null }
@@ -114,7 +119,7 @@ class AppRepository(private val context: Context) {
         // Upgrades existing completed downloads after a schema migration: use
         // the new product name and place the newly learned preview beside it.
         if (metadataChanged) StoredDownloadRepair.run(context)
-        if (current.autoDownload && BoothSessionStore(context).hasSession()) {
+        if (!baseline && current.autoDownload && BoothSessionStore(context).hasSession()) {
             newEvents.forEach { DownloadCoordinator.schedule(context, it) }
         }
         settings.setCursor(page.nextCursor)
