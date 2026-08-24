@@ -12,9 +12,11 @@ object StoredDownloadRepair {
         dao.completed().forEach { event ->
             val current = event.downloadUri?.let(Uri::parse) ?: return@forEach
             if (current.scheme != "content") return@forEach
-            val mime = SafStorage.detectMime(context, current, context.contentResolver.getType(current).orEmpty())
+            val currentName = SafStorage.displayName(context, current) ?: return@forEach
+            val reportedMime = runCatching { context.contentResolver.getType(current).orEmpty() }.getOrDefault("")
+            val mime = SafStorage.detectMime(context, current, reportedMime)
             val desired = SafStorage.fileName("${event.productName()}-${event.boothId}", mime)
-            val needsRename = SafStorage.displayName(context, current) != desired
+            val needsRename = currentName != desired
             val finalUri = if (!needsRename) current else runCatching {
                 DocumentsContract.renameDocument(context.contentResolver, current, desired)
             }.getOrNull() ?: current

@@ -109,8 +109,9 @@ object SafStorage {
         }
     }.getOrDefault(reported)
 
-    fun displayName(context: Context, uri: Uri): String? =
+    fun displayName(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
         }
+    }.getOrNull()
 }
