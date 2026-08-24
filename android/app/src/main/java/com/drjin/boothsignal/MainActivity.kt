@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
@@ -81,6 +82,8 @@ class MainActivity : ComponentActivity() {
     companion object { const val EVENT_ID_EXTRA = "event_id" }
     private val viewModel: MainViewModel by viewModels()
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var shouldShowBatteryOptimizationWarning by mutableStateOf(false)
+    private var batteryOptimizationWarningRequestId by mutableStateOf(0)
 
     fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -92,29 +95,77 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        shouldShowBatteryOptimizationWarning = !BatteryOptimizationHelper.isExempt(this)
         NotificationHelper(this).ensureChannel()
-        setContent { BoothSignalTheme { BoothSignalApp(viewModel, intent?.getStringExtra(EVENT_ID_EXTRA)) } }
+        setContent {
+            BoothSignalTheme {
+                BoothSignalApp(
+                    viewModel,
+                    intent?.getStringExtra(EVENT_ID_EXTRA),
+                    shouldShowBatteryOptimizationWarning,
+                    batteryOptimizationWarningRequestId,
+                    this@MainActivity
+                )
+            }
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        val batteryOptimizationExempt = BatteryOptimizationHelper.isExempt(this)
+        shouldShowBatteryOptimizationWarning = !batteryOptimizationExempt
+        if (!batteryOptimizationExempt) batteryOptimizationWarningRequestId++
         viewModel.refresh()
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val requestIntent = runCatching { BatteryOptimizationHelper.exemptionRequest(this) }
+            .getOrElse { BatteryOptimizationHelper.optimizationSettings() }
+        runCatching { startActivity(requestIntent) }
+            .onFailure { runCatching { startActivity(BatteryOptimizationHelper.optimizationSettings()) } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
-private fun BoothSignalApp(vm: MainViewModel, notificationEventId: String?) {
+private fun BoothSignalApp(
+    vm: MainViewModel,
+    notificationEventId: String?,
+    shouldShowBatteryOptimizationWarning: Boolean,
+    batteryOptimizationWarningRequestId: Int,
+    activity: MainActivity
+) {
     val events by vm.events.collectAsState()
     val settings by vm.settings.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val error by vm.error.collectAsState()
     var selectedId by rememberSaveable(notificationEventId) { mutableStateOf(notificationEventId) }
     var currentTab by rememberSaveable { mutableStateOf(MainTab.FEED) }
+    var batteryDialogDismissed by rememberSaveable(batteryOptimizationWarningRequestId) { mutableStateOf(false) }
     val selected = events.firstOrNull { it.eventId == selectedId }
-    val activity = LocalContext.current as? MainActivity
     BackHandler(enabled = selected != null || currentTab != MainTab.FEED) {
         if (selected != null) selectedId = null else currentTab = MainTab.FEED
+    }
+    if (shouldShowBatteryOptimizationWarning && !batteryDialogDismissed) {
+        AlertDialog(
+            onDismissRequest = { batteryDialogDismissed = true },
+            title = { Text("배터리 절약 설정 안내") },
+            text = {
+                Text(
+                    "배터리 절약이 켜져 있으면 앱을 닫았을 때 새 상품 확인과 자동 다운로드가 늦어질 수 있습니다. " +
+                        "원활한 백그라운드 동작을 위해 배터리 최적화 제외를 설정해 주세요."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    batteryDialogDismissed = true
+                    activity.openBatteryOptimizationSettings()
+                }) { Text("배터리 절약 해제") }
+            },
+            dismissButton = {
+                TextButton(onClick = { batteryDialogDismissed = true }) { Text("나중에") }
+            }
+        )
     }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
         TopAppBar(title = { Text(if (selected != null) "상품 정보" else if (currentTab == MainTab.FEED) "BOOTH 무료 알림" else "설정") }, navigationIcon = {
