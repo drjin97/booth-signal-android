@@ -47,3 +47,12 @@ class SettingsStore(context: Context) {
     fun setChargingOnly(value: Boolean) = prefs.edit().putBoolean("chargingOnly", value).apply()
     fun setSaveLocation(value: String?) = prefs.edit().apply { if (value == null) remove("saveLocation") else putString("saveLocation", value) }.apply()
 }
+
+object InitialSetup {
+    fun isComplete(context: Context): Boolean {
+        val settings = SettingsStore(context).read()
+        return BatteryOptimizationHelper.isExempt(context) &&
+            !settings.saveLocation.isNullOrBlank() &&
+            BoothSessionStore(context).hasSession()
+    }
+}

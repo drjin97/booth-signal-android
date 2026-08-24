@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     companion object { const val EVENT_ID_EXTRA = "event_id" }
     private val viewModel: MainViewModel by viewModels()
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var initialSetupComplete by mutableStateOf(false)
     private var shouldShowBatteryOptimizationWarning by mutableStateOf(false)
     private var batteryOptimizationWarningRequestId by mutableStateOf(0)
 
@@ -95,13 +96,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        syncInitialSetupState()
         shouldShowBatteryOptimizationWarning = !BatteryOptimizationHelper.isExempt(this)
         NotificationHelper(this).ensureChannel()
         setContent {
             BoothSignalTheme {
-                BoothSignalApp(
+                BoothSignalRoot(
                     viewModel,
                     intent?.getStringExtra(EVENT_ID_EXTRA),
+                    initialSetupComplete,
                     shouldShowBatteryOptimizationWarning,
                     batteryOptimizationWarningRequestId,
                     this@MainActivity
@@ -112,17 +115,132 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        syncInitialSetupState()
         val batteryOptimizationExempt = BatteryOptimizationHelper.isExempt(this)
         shouldShowBatteryOptimizationWarning = !batteryOptimizationExempt
         if (!batteryOptimizationExempt) batteryOptimizationWarningRequestId++
-        viewModel.refresh()
+        if (initialSetupComplete) viewModel.refresh()
     }
 
+    fun syncInitialSetupState() {
+        val complete = InitialSetup.isComplete(this)
+        if (complete && !initialSetupComplete) viewModel.onInitialSetupComplete()
+        initialSetupComplete = complete
+    }
+
+    fun batteryOptimizationIntent(): Intent = runCatching { BatteryOptimizationHelper.exemptionRequest(this) }
+        .getOrElse { BatteryOptimizationHelper.optimizationSettings() }
+
     fun openBatteryOptimizationSettings() {
-        val requestIntent = runCatching { BatteryOptimizationHelper.exemptionRequest(this) }
-            .getOrElse { BatteryOptimizationHelper.optimizationSettings() }
-        runCatching { startActivity(requestIntent) }
+        runCatching { startActivity(batteryOptimizationIntent()) }
             .onFailure { runCatching { startActivity(BatteryOptimizationHelper.optimizationSettings()) } }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun BoothSignalRoot(
+    vm: MainViewModel,
+    notificationEventId: String?,
+    initialSetupComplete: Boolean,
+    shouldShowBatteryOptimizationWarning: Boolean,
+    batteryOptimizationWarningRequestId: Int,
+    activity: MainActivity
+) {
+    if (initialSetupComplete) {
+        BoothSignalApp(
+            vm,
+            notificationEventId,
+            shouldShowBatteryOptimizationWarning,
+            batteryOptimizationWarningRequestId,
+            activity
+        )
+    } else {
+        InitialSetupScreen(vm, activity)
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
+    val context = LocalContext.current
+    var batteryExempt by remember { mutableStateOf(BatteryOptimizationHelper.isExempt(context)) }
+    var saveLocation by remember { mutableStateOf(SettingsStore(context).read().saveLocation) }
+    var hasBoothSession by remember { mutableStateOf(BoothSessionStore(context).hasSession()) }
+    var folderError by remember { mutableStateOf<String?>(null) }
+    val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        batteryExempt = BatteryOptimizationHelper.isExempt(context)
+        activity.syncInitialSetupState()
+    }
+    val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        hasBoothSession = BoothSessionStore(context).hasSession()
+        activity.syncInitialSetupState()
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val granted = runCatching {
+                context.contentResolver.takePersistableUriPermission(it, flags)
+                context.contentResolver.persistedUriPermissions.any { permission ->
+                    permission.uri == it && permission.isReadPermission && permission.isWritePermission
+                }
+            }.getOrDefault(false)
+            if (granted) {
+                folderError = null
+                saveLocation = it.toString()
+                vm.setSaveLocation(it.toString())
+                activity.syncInitialSetupState()
+            } else {
+                folderError = "폴더 쓰기 권한을 유지할 수 없습니다. 다른 폴더를 선택해 주세요."
+            }
+        }
+    }
+    val folderReady = !saveLocation.isNullOrBlank()
+    val loginEnabled = batteryExempt && folderReady
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("처음 사용하기", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "안정적인 백그라운드 확인과 자동 다운로드를 위해 아래 설정을 순서대로 완료해 주세요.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        SettingsSection("1. 배터리 절약 해제", "절전 상태에서는 새 상품 확인이 늦어질 수 있습니다.") {
+            Text(if (batteryExempt) "완료되었습니다." else "아직 배터리 최적화 예외가 필요합니다.")
+            if (!batteryExempt) Button(onClick = {
+                val requestIntent = activity.batteryOptimizationIntent()
+                runCatching { batteryLauncher.launch(requestIntent) }
+                    .onFailure { batteryLauncher.launch(BatteryOptimizationHelper.optimizationSettings()) }
+            }) { Text("배터리 설정 열기") }
+        }
+
+        SettingsSection("2. 다운로드 폴더 설정", "상품 ZIP과 미리보기 이미지를 저장할 위치입니다.") {
+            Text(if (folderReady) "폴더가 선택되었습니다." else "먼저 배터리 설정을 완료해 주세요.")
+            Button(onClick = { folderPicker.launch(null) }, enabled = batteryExempt) { Text("다운로드 폴더 선택") }
+            folderError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+
+        SettingsSection("3. BOOTH 로그인", "로그인 정보는 이 휴대폰에만 저장됩니다.") {
+            Text(
+                when {
+                    hasBoothSession -> "로그인 세션이 저장되었습니다."
+                    !loginEnabled -> "앞 단계부터 먼저 완료해 주세요."
+                    else -> "자동 다운로드를 사용하려면 로그인해 주세요."
+                }
+            )
+            Button(
+                onClick = { loginLauncher.launch(Intent(context, BoothLoginActivity::class.java)) },
+                enabled = loginEnabled
+            ) { Text("BOOTH 로그인") }
+        }
+
+        Text(
+            "세 단계를 모두 완료하면 메인 피드가 열립니다. 초기 설정 중에는 백그라운드 확인과 자동 다운로드를 시작하지 않습니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

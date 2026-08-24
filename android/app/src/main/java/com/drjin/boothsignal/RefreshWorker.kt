@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (!InitialSetup.isComplete(applicationContext)) return Result.success()
         return runCatching { AppRepository(applicationContext).refresh(notify = true) }
             .fold(onSuccess = { Result.success() }, onFailure = { Result.retry() })
     }

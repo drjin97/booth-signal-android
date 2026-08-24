@@ -3,6 +3,7 @@ package com.drjin.boothsignal
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +26,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val error: StateFlow<String?> = _error.asStateFlow()
 
     init {
-        RefreshWorker.schedule(application, store.read())
         viewModelScope.launch {
             database.events().deleteDevelopmentTestEvents()
             DownloadCoordinator.reconcile(application)
@@ -33,11 +33,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onInitialSetupComplete() {
+        RefreshWorker.schedule(getApplication(), store.read())
+        refresh()
+    }
+
     fun refresh() {
         if (_refreshing.value) return
+        val hadExistingEvents = events.value.isNotEmpty()
         viewModelScope.launch {
             _refreshing.value = true; _error.value = null
-            runCatching { repository.refresh(notify = false) }.onFailure { _error.value = it.message ?: "Refresh failed" }
+            var lastFailure: Throwable? = null
+            for (attempt in 0 until 3) {
+                val incoming = runCatching { repository.refresh(notify = false) }
+                    .onFailure { lastFailure = it }
+                    .getOrNull()
+                if (incoming != null) lastFailure = null
+                val shouldRetry = attempt < 2 && !hadExistingEvents && (incoming == null || incoming == 0)
+                if (!shouldRetry) break
+                delay(if (attempt == 0) 1_500L else 3_000L)
+            }
+            lastFailure?.let { _error.value = it.message ?: "Refresh failed" }
             _refreshing.value = false
         }
     }
