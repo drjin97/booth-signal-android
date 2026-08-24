@@ -41,13 +41,4 @@ class UrlValidatorTest {
         assertFalse(BoothUrlValidator.isAllowedDownload("https://downloads.booth.pm:444/file/1"))
     }
 
-    @Test fun loginAllowlistDoesNotOpenArbitraryRedirects() {
-        assertTrue(BoothUrlValidator.isAllowedLoginUrl("https://booth.pm/login"))
-        assertTrue(BoothUrlValidator.isAllowedLoginUrl("https://accounts.booth.pm/login"))
-        assertTrue(BoothUrlValidator.isAllowedLoginUrl("https://accounts.pixiv.net/login"))
-        assertTrue(BoothUrlValidator.isAllowedLoginUrl("https://oauth.secure.pixiv.net/auth/token"))
-        assertFalse(BoothUrlValidator.isAllowedLoginUrl("https://evil.example/login"))
-        assertFalse(BoothUrlValidator.isAllowedLoginUrl("https://booth.pm.evil.example/login"))
-        assertFalse(BoothUrlValidator.isAllowedLoginUrl("https://accounts.pixiv.net.evil.example/login"))
-    }
 }

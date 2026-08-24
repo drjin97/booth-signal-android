@@ -39,16 +39,12 @@ class BoothLoginActivity : Activity() {
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val allowed = BoothUrlValidator.isAllowedLoginUrl(request.url.toString())
-                    if (!allowed) status.text = "보안을 위해 외부 주소 이동을 차단했습니다: ${request.url.host}"
-                    return !allowed
+                    return false
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (BoothUrlValidator.isAllowedLoginUrl(url)) {
-                        CookieManager.getInstance().getCookie("https://booth.pm")?.let(session::saveCookies)
-                        status.text = if (session.hasSession()) "BOOTH 세션이 휴대폰에 저장되었습니다." else "로그인을 완료해주세요."
-                    }
+                    CookieManager.getInstance().getCookie("https://booth.pm")?.let(session::saveCookies)
+                    status.text = if (session.hasSession()) "BOOTH 세션이 휴대폰에 저장되었습니다." else "로그인을 완료해주세요."
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

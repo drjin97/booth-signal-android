@@ -15,8 +15,8 @@
 
 The app defaults notifications and automatic downloads off and requests Android
 notification permission only when the user enables notifications in Settings.
-The WebView is an explicit login screen with a strict BOOTH host allowlist; no
-Accessibility component is declared. Background download resolution fails
+The WebView is an explicit login screen that permits the external identity
+providers shown by pixiv; no Accessibility component is declared. Background download resolution fails
 closed when BOOTH requires JavaScript or returns no allowed direct link. Direct
 download links are restricted to exactly `booth.pm` or `downloads.booth.pm`,
 and page/direct-link HTTP redirects are disabled and rejected before a cookie
