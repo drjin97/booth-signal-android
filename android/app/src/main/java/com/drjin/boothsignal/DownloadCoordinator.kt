@@ -14,12 +14,15 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -157,6 +160,21 @@ object DownloadCoordinator {
         WorkManager.getInstance(context).enqueueUniqueWork(
             workName(event.eventId, runId, attempt), ExistingWorkPolicy.KEEP, builder.build()
         )
+    }
+
+    suspend fun scheduleIfNeeded(context: Context, event: BoothEvent): Boolean = withContext(Dispatchers.IO) {
+        val workManager = WorkManager.getInstance(context)
+        val hasActiveWork = runCatching {
+            workManager.getWorkInfosByTag(workTag(event.eventId)).get().any { info ->
+                info.state == WorkInfo.State.ENQUEUED ||
+                    info.state == WorkInfo.State.RUNNING ||
+                    info.state == WorkInfo.State.BLOCKED
+            }
+        }.getOrDefault(false)
+        if (hasActiveWork) false else {
+            schedule(context, event)
+            true
+        }
     }
 
     fun scheduleAfterTransientFailure(context: Context, event: BoothEvent, attempt: Int, runId: Long) {

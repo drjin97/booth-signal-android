@@ -256,6 +256,7 @@ private fun BoothSignalApp(
 ) {
     val events by vm.events.collectAsState()
     val settings by vm.settings.collectAsState()
+    val context = LocalContext.current
     val refreshing by vm.refreshing.collectAsState()
     val error by vm.error.collectAsState()
     var selectedId by rememberSaveable(notificationEventId) { mutableStateOf(notificationEventId) }
@@ -308,16 +309,16 @@ private fun BoothSignalApp(
             )
         }
     }) { padding ->
-        if (selected != null) DetailScreen(selected, vm, activity, Modifier.padding(padding))
+        if (selected != null) DetailScreen(selected, vm, activity, settings, Modifier.padding(padding))
         else if (currentTab == MainTab.SETTINGS) SettingsScreen(settings, vm, activity, Modifier.padding(padding))
-        else FeedScreen(events, refreshing, error, onRefresh = vm::refresh, onOpen = { selectedId = it.eventId }, onSkip = vm::skip, Modifier.padding(padding))
+        else FeedScreen(events, settings, context, refreshing, error, onRefresh = vm::refresh, onOpen = { selectedId = it.eventId }, onSkip = vm::skip, Modifier.padding(padding))
     }
 }
 
 private enum class MainTab { FEED, SETTINGS }
 
 @androidx.compose.runtime.Composable
-private fun FeedScreen(events: List<BoothEvent>, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier) {
+private fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context: android.content.Context, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier) {
     val completedCount = events.count { it.state() == LocalState.COMPLETED }
     val activeCount = events.count { it.state() in setOf(LocalState.PENDING, LocalState.DOWNLOADING, LocalState.RETRY_WAIT) }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -359,7 +360,7 @@ private fun FeedScreen(events: List<BoothEvent>, refreshing: Boolean, error: Str
                                 Text("BOOTH ${event.boothId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.height(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    StatusBadge(event.state())
+                                    StatusBadge(event.state(), context, settings)
                                     Spacer(Modifier.weight(1f))
                                     if (event.state() != LocalState.COMPLETED) TextButton(onClick = { onSkip(event) }) { Text("건너뛰기") }
                                     Icon(Icons.Rounded.ChevronRight, contentDescription = "상품 자세히", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -402,7 +403,7 @@ private fun FeedSummaryCard(total: Int, completed: Int, active: Int, refreshing:
 }
 
 @androidx.compose.runtime.Composable
-private fun StatusBadge(state: LocalState) {
+private fun StatusBadge(state: LocalState, context: android.content.Context, settings: AppSettings) {
     val colors = MaterialTheme.colorScheme
     val (background, foreground) = when (state) {
         LocalState.COMPLETED -> colors.tertiary.copy(alpha = 0.16f) to colors.tertiary
@@ -410,21 +411,32 @@ private fun StatusBadge(state: LocalState) {
         LocalState.FAILED, LocalState.EXPIRED, LocalState.NOT_FREE -> colors.error.copy(alpha = 0.12f) to colors.error
         else -> colors.surfaceVariant to colors.onSurfaceVariant
     }
-    Row(
-        Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(
-            imageVector = if (state == LocalState.COMPLETED) Icons.Rounded.CheckCircle else Icons.Rounded.Downloading,
-            contentDescription = null, tint = foreground, modifier = Modifier.size(15.dp)
-        )
-        Text(stateLabel(state), color = foreground, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = if (state == LocalState.COMPLETED) Icons.Rounded.CheckCircle else Icons.Rounded.Downloading,
+                contentDescription = null, tint = foreground, modifier = Modifier.size(15.dp)
+            )
+            Text(stateLabel(state), color = foreground, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        }
+        downloadStatusDetail(context, state, settings)?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2
+            )
+        }
     }
 }
 
 @androidx.compose.runtime.Composable
-private fun DetailScreen(event: BoothEvent, vm: MainViewModel, activity: MainActivity?, modifier: Modifier) {
+private fun DetailScreen(event: BoothEvent, vm: MainViewModel, activity: MainActivity?, settings: AppSettings, modifier: Modifier) {
+    val context = LocalContext.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Thumbnail(event.thumbnailUri ?: event.thumbnailUrl, event.productName(), Modifier.fillMaxWidth().height(260.dp))
         Text(event.productName(), style = MaterialTheme.typography.headlineSmall)
@@ -434,6 +446,9 @@ private fun DetailScreen(event: BoothEvent, vm: MainViewModel, activity: MainAct
         Text("BOOTH 상품 번호 ${event.boothId}")
         Text("감지 시각 ${friendlyTime(event.detectedAt)}")
         Text("상태: ${stateLabel(event.state())}")
+        downloadStatusDetail(context, event.state(), settings)?.let {
+            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
         Button(onClick = { if (activity != null) vm.openExternal(event, activity) }) { Text("BOOTH 상품 페이지 열기") }
         if (event.state() == LocalState.DOWNLOADING) {
             Button(onClick = { vm.stopDownload(event) }) { Text("다운로드 중지") }

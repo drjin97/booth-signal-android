@@ -120,7 +120,9 @@ class AppRepository(private val context: Context) {
         // the new product name and place the newly learned preview beside it.
         if (metadataChanged) StoredDownloadRepair.run(context)
         if (!baseline && current.autoDownload && BoothSessionStore(context).hasSession()) {
-            newEvents.forEach { DownloadCoordinator.schedule(context, it) }
+            (newEvents + db.events().pending())
+                .distinctBy { it.eventId }
+                .forEach { DownloadCoordinator.scheduleIfNeeded(context, it) }
         }
         settings.setCursor(page.nextCursor)
         val expiry = Instant.now().minus(36, ChronoUnit.HOURS)

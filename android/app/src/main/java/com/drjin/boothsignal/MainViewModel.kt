@@ -71,7 +71,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setAutoDownload(value: Boolean) {
         store.setAutoDownload(value); _settings.update { it.copy(autoDownload = value) }
-        if (value) viewModelScope.launch { events.value.filter { it.state() == LocalState.PENDING }.forEach { DownloadCoordinator.schedule(getApplication(), it) } }
+        if (value) viewModelScope.launch {
+            events.value.filter { it.state() == LocalState.PENDING }
+                .forEach { DownloadCoordinator.scheduleIfNeeded(getApplication(), it) }
+        }
     }
     fun setDownloadWifiOnly(value: Boolean) { store.setDownloadWifiOnly(value); _settings.update { it.copy(downloadWifiOnly = value) } }
     fun setChargingOnly(value: Boolean) { store.setChargingOnly(value); _settings.update { it.copy(chargingOnly = value) } }
