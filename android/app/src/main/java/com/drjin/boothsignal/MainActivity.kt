@@ -195,7 +195,7 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
         }
     }
     val folderReady = !saveLocation.isNullOrBlank()
-    val loginEnabled = batteryExempt && folderReady
+    val loginEnabled = folderReady
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -209,7 +209,7 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
         )
 
         SettingsSection("1. 배터리 절약 해제", "절전 상태에서는 새 상품 확인이 늦어질 수 있습니다.") {
-            Text(if (batteryExempt) "완료되었습니다." else "아직 배터리 최적화 예외가 필요합니다.")
+            Text(if (batteryExempt) "완료되었습니다." else "선택 사항입니다. 절전 상태에서는 백그라운드 작업이 늦어질 수 있습니다.")
             if (!batteryExempt) Button(onClick = {
                 val requestIntent = activity.batteryOptimizationIntent()
                 runCatching { batteryLauncher.launch(requestIntent) }
@@ -218,8 +218,8 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
         }
 
         SettingsSection("2. 다운로드 폴더 설정", "상품 ZIP과 미리보기 이미지를 저장할 위치입니다.") {
-            Text(if (folderReady) "폴더가 선택되었습니다." else "먼저 배터리 설정을 완료해 주세요.")
-            Button(onClick = { folderPicker.launch(null) }, enabled = batteryExempt) { Text("다운로드 폴더 선택") }
+            Text(if (folderReady) "폴더가 선택되었습니다." else "다운로드 폴더를 선택해 주세요.")
+            Button(onClick = { folderPicker.launch(null) }) { Text("다운로드 폴더 선택") }
             folderError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
 
@@ -237,8 +237,8 @@ private fun InitialSetupScreen(vm: MainViewModel, activity: MainActivity) {
             ) { Text("BOOTH 로그인") }
         }
 
-        Text(
-            "세 단계를 모두 완료하면 메인 피드가 열립니다. 초기 설정 중에는 백그라운드 확인과 자동 다운로드를 시작하지 않습니다.",
+            Text(
+                "다운로드 폴더와 BOOTH 로그인을 완료하면 메인 피드가 열립니다. 배터리 설정은 선택 사항이며 초기 설정 중에는 백그라운드 확인과 자동 다운로드를 시작하지 않습니다.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -311,17 +311,24 @@ private fun BoothSignalApp(
     }) { padding ->
         if (selected != null) DetailScreen(selected, vm, activity, settings, Modifier.padding(padding))
         else if (currentTab == MainTab.SETTINGS) SettingsScreen(settings, vm, activity, Modifier.padding(padding))
-        else FeedScreen(events, settings, context, refreshing, error, onRefresh = vm::refresh, onOpen = { selectedId = it.eventId }, onSkip = vm::skip, Modifier.padding(padding))
+        else FeedScreen(events, settings, context, refreshing, error, onRefresh = vm::refresh, onOpen = { selectedId = it.eventId }, onSkip = vm::skip, Modifier.padding(padding), activity)
     }
 }
 
 private enum class MainTab { FEED, SETTINGS }
 
 @androidx.compose.runtime.Composable
-private fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context: android.content.Context, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier) {
+private fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context: android.content.Context, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier, activity: MainActivity) {
     val completedCount = events.count { it.state() == LocalState.COMPLETED }
     val activeCount = events.count { it.state() in setOf(LocalState.PENDING, LocalState.DOWNLOADING, LocalState.RETRY_WAIT) }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        settings.appUpdate?.let { update ->
+            if (update.latestVersionCode > BuildConfig.VERSION_CODE ||
+                update.minimumVersionCode?.let { BuildConfig.VERSION_CODE < it } == true
+            ) {
+                AppUpdateBanner(update, activity)
+            }
+        }
         FeedSummaryCard(events.size, completedCount, activeCount, refreshing, onRefresh)
         if (error != null) Text("새 소식을 가져오지 못했습니다: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
         Spacer(Modifier.height(12.dp))
@@ -398,6 +405,36 @@ private fun FeedSummaryCard(total: Int, completed: Int, active: Int, refreshing:
             Icon(Icons.Rounded.Refresh, contentDescription = null)
             Spacer(Modifier.width(6.dp))
             Text(if (refreshing) "확인 중" else "새로고침")
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun AppUpdateBanner(update: AppUpdateInfo, activity: MainActivity) {
+    val required = update.minimumVersionCode?.let { BuildConfig.VERSION_CODE < it } == true
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(if (required) "앱 업데이트가 필요합니다" else "새 앱 버전이 있습니다", fontWeight = FontWeight.Bold)
+                Text(
+                    if (required) "현재 버전은 더 이상 지원되지 않습니다. 최신 버전으로 업데이트해 주세요."
+                    else "최신 버전${update.latestVersionName?.let { " v$it" } ?: ""}을 설치할 수 있습니다.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Button(onClick = {
+                runCatching {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url)))
+                }
+            }) { Text("업데이트") }
         }
     }
 }
@@ -549,6 +586,7 @@ private fun SettingsScreen(settings: AppSettings, vm: MainViewModel, activity: M
                 Text(if (hasBoothSession) "BOOTH 로그인 상태 확인" else "BOOTH 로그인")
             }
             if (hasBoothSession) TextButton(onClick = {
+                DownloadCoordinator.cancelForSessionClear(context)
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
                 BoothSessionStore(context).clear()

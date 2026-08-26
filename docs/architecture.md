@@ -54,9 +54,24 @@ Success response:
       "detectedAt": "2026-08-23T12:34:56+09:00"
     }
   ],
-  "nextCursor": "opaque-or-null"
+  "nextCursor": "opaque-or-null",
+  "appUpdate": {
+    "latestVersionCode": 6,
+    "latestVersionName": "1.0.5",
+    "minimumVersionCode": 5,
+    "url": "https://github.com/drjin97/booth-signal-android/releases/download/v1.0.5/booth-signal-1.0.5.apk"
+  }
 }
 ```
+
+`appUpdate` is optional. If present, `latestVersionCode` is a positive Android
+version code, `latestVersionName` is a human-readable label,
+`minimumVersionCode` is an optional positive version code that requires an
+update, and `url` is an HTTPS URL. The Android client persists the last valid
+object locally and shows an update action on the main screen when
+`latestVersionCode` is greater than the installed version. A response without
+`appUpdate` clears the old notice. APK binaries are published through GitHub
+Releases; the Ubuntu server provides metadata only and must not host APK files.
 
 Rules:
 
@@ -81,7 +96,12 @@ existing event IDs are merged before replacement.
   BOOTH ID settings with privacy defaults.
 - The user may log in through the in-app WebView, enable automatic downloads,
   select Wi-Fi/charging constraints, and choose a local folder. WorkManager
-  resolves a direct link from the BOOTH page and hands it to DownloadManager.
+  resolves every usable direct link from the BOOTH page and hands all of them
+  to DownloadManager. Each candidate is persisted in a local manifest;
+  completed candidates are skipped on retry and the event is completed only
+  when the whole manifest is complete. Candidate-specific filenames prevent
+  one file from overwriting another, and the session ZIP contains every
+  completed candidate.
   If the page requires JavaScript to reveal a link, the background job fails
   closed and does not guess or follow a non-BOOTH URL. Direct downloads are
   restricted to `booth.pm` and `downloads.booth.pm`; HTTP redirects are
@@ -89,9 +109,13 @@ existing event IDs are merged before replacement.
 - Manual refresh is always available. Periodic work runs only when enabled and
   uses an unmetered network constraint when Wi-Fi-only is selected.
 - Room stores event metadata and local state: `pending`, `opened`, `skipped`, or
-  `expired`. It has a unique index on `eventId`.
-- Notifications use a generic deep link to the local event detail. They never
-  contain credentials or direct download authentication.
+  `expired`. It has a unique index on `eventId`, plus one local manifest row per
+  resolved download candidate. The manifest stores only candidate position,
+  completion state, and local URI; authenticated BOOTH URLs are never persisted.
+- Notifications are grouped into one InboxStyle notification per `sourcePageId`
+  (normally one DCInside post), with a stable notification ID and a deep link
+  to the first local event detail. They never contain credentials or direct
+  download authentication.
 - The app revalidates `productUrl` immediately before creating `ACTION_VIEW`.
 - Network logs and crash messages must not include response bodies or URLs with
   query strings.

@@ -20,6 +20,9 @@ interface BoothDao {
     @Query("SELECT * FROM events WHERE localState = 'PENDING' ORDER BY detectedAt ASC, eventId ASC")
     suspend fun pending(): List<BoothEvent>
 
+    @Query("SELECT * FROM events WHERE localState IN ('PENDING', 'RETRY_WAIT') ORDER BY detectedAt ASC, eventId ASC")
+    suspend fun awaitingDownloads(): List<BoothEvent>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNew(events: List<BoothEvent>)
 
@@ -58,4 +61,7 @@ interface BoothDao {
 
     @Query("DELETE FROM events WHERE localState != 'COMPLETED'")
     suspend fun deleteUnfinishedEvents()
+
+    @Query("UPDATE events SET localState = 'PENDING' WHERE localState IN ('DOWNLOADING', 'RETRY_WAIT')")
+    suspend fun resetInterruptedDownloads()
 }

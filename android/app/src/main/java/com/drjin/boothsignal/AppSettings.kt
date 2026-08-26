@@ -11,7 +11,8 @@ data class AppSettings(
     val autoDownload: Boolean = false,
     val downloadWifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
-    val saveLocation: String? = null
+    val saveLocation: String? = null,
+    val appUpdate: AppUpdateInfo? = null
 )
 
 class SettingsStore(context: Context) {
@@ -27,7 +28,8 @@ class SettingsStore(context: Context) {
         autoDownload = prefs.getBoolean("autoDownload", false),
         downloadWifiOnly = prefs.getBoolean("downloadWifiOnly", true),
         chargingOnly = prefs.getBoolean("chargingOnly", false),
-        saveLocation = prefs.getString("saveLocation", null)
+        saveLocation = prefs.getString("saveLocation", null),
+        appUpdate = readUpdate()
         )
     }
     fun setNotifications(value: Boolean) = prefs.edit().putBoolean("notifications", value).apply()
@@ -46,13 +48,34 @@ class SettingsStore(context: Context) {
     fun setDownloadWifiOnly(value: Boolean) = prefs.edit().putBoolean("downloadWifiOnly", value).apply()
     fun setChargingOnly(value: Boolean) = prefs.edit().putBoolean("chargingOnly", value).apply()
     fun setSaveLocation(value: String?) = prefs.edit().apply { if (value == null) remove("saveLocation") else putString("saveLocation", value) }.apply()
+
+    fun setAppUpdate(value: AppUpdateInfo?) = prefs.edit().apply {
+        if (value == null) {
+            remove("updateLatestCode").remove("updateLatestName").remove("updateMinimumCode").remove("updateUrl")
+        } else {
+            putInt("updateLatestCode", value.latestVersionCode)
+            putString("updateLatestName", value.latestVersionName)
+            if (value.minimumVersionCode == null) remove("updateMinimumCode") else putInt("updateMinimumCode", value.minimumVersionCode)
+            putString("updateUrl", value.url)
+        }
+    }.apply()
+
+    private fun readUpdate(): AppUpdateInfo? {
+        val latest = prefs.getInt("updateLatestCode", 0).takeIf { it > 0 } ?: return null
+        val url = prefs.getString("updateUrl", null)?.takeIf(::isAllowedUpdateUrl) ?: return null
+        return AppUpdateInfo(
+            latestVersionCode = latest,
+            latestVersionName = prefs.getString("updateLatestName", null),
+            minimumVersionCode = prefs.getInt("updateMinimumCode", 0).takeIf { it > 0 },
+            url = url
+        )
+    }
 }
 
 object InitialSetup {
     fun isComplete(context: Context): Boolean {
         val settings = SettingsStore(context).read()
-        return BatteryOptimizationHelper.isExempt(context) &&
-            !settings.saveLocation.isNullOrBlank() &&
+        return !settings.saveLocation.isNullOrBlank() &&
             BoothSessionStore(context).hasSession()
     }
 }

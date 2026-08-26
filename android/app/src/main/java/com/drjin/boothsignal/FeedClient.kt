@@ -11,7 +11,18 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
 
-data class FeedPage(val events: List<BoothEvent>, val nextCursor: String?)
+data class AppUpdateInfo(
+    val latestVersionCode: Int,
+    val latestVersionName: String?,
+    val minimumVersionCode: Int?,
+    val url: String
+)
+
+data class FeedPage(
+    val events: List<BoothEvent>,
+    val nextCursor: String?,
+    val appUpdate: AppUpdateInfo? = null
+)
 
 data class BoothPageMetadata(val title: String?, val thumbnailUrl: String?)
 
@@ -44,8 +55,22 @@ class BoothFeedClient(
                 }
             }
             val cursor = if (root.isNull("nextCursor")) null else root.optString("nextCursor").takeIf { it.isNotBlank() }
-            FeedPage(events, cursor)
+            FeedPage(events, cursor, parseAppUpdate(root.optJSONObject("appUpdate")))
         }
+    }
+
+    private fun parseAppUpdate(raw: JSONObject?): AppUpdateInfo? {
+        if (raw == null) return null
+        val latest = raw.optInt("latestVersionCode", 0).takeIf { it > 0 } ?: return null
+        val minimum = raw.optInt("minimumVersionCode", 0).takeIf { it > 0 }
+        val url = raw.optString("url", "").trim()
+        if (!isAllowedUpdateUrl(url)) return null
+        return AppUpdateInfo(
+            latestVersionCode = latest,
+            latestVersionName = raw.optString("latestVersionName", "").trim().takeIf { it.isNotBlank() },
+            minimumVersionCode = minimum,
+            url = url
+        )
     }
 
     private fun parseEvent(e: JSONObject): BoothEvent? {
@@ -115,6 +140,12 @@ internal fun isAllowedThumbnail(raw: String): Boolean {
     if (uri.port != -1 && uri.port != 443) return false
     val host = uri.host?.lowercase() ?: return false
     return host == "booth.pm" || host.endsWith(".booth.pm") || host == "booth.pximg.net" || host == "i.pximg.net"
+}
+
+internal fun isAllowedUpdateUrl(raw: String): Boolean {
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", true) && uri.userInfo == null && uri.fragment == null &&
+        (uri.port == -1 || uri.port == 443) && !uri.host.isNullOrBlank()
 }
 
 private fun String.htmlDecode(): String = replace("&amp;", "&")

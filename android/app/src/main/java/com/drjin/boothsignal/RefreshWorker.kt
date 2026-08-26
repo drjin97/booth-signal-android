@@ -92,6 +92,7 @@ class AppRepository(private val context: Context) {
         }
         val allowed = current.allowedBoothIds
         val incoming = page.events.filter { allowed.isEmpty() || it.boothId in allowed }
+        settings.setAppUpdate(page.appUpdate)
         val newEvents = incoming.filter { db.events().find(it.eventId) == null }
         // Public event IDs are immutable.  Ignoring existing rows preserves
         // the user's local OPENED/SKIPPED/EXPIRED state across later polls.

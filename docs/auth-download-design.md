@@ -24,15 +24,17 @@ be opened or queued. AirDrop URLs, arbitrary redirect hosts, and server-provided
 download tokens are rejected. A resolved file URL is used only in memory to
 create a local download request; it is never sent to the server.
 
-Before resolving a file link, the client fetches the product page with the
-device-local session and requires a free/zero-price marker. A server event is a
-hint, not an authorization to download a paid item. Items that fail this check
-are marked `not_free` and are never queued.
+Before resolving file links, the client fetches the product page with the
+device-local session and requires a free/zero-price marker. Every usable
+candidate link on that page is queued. A server event is a hint, not an
+authorization to download a paid item. Items that fail this check are marked
+`not_free` and are never queued.
 
 Events include a public `sourcePageId` (the server's source post identifier).
 Completed downloads with the same `sourcePageId` are grouped into a local ZIP
-on the phone. The ZIP contains only successfully downloaded files and is never
-uploaded to the signal server.
+on the phone. Candidate completion is tracked separately, so retries do not
+redownload files already saved and the ZIP contains every successfully
+downloaded candidate. It is never uploaded to the signal server.
 
 The user chooses a local destination through Android's Storage Access Framework.
 The app records only a local tree URI and event/file state. It never requests

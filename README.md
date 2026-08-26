@@ -35,6 +35,9 @@ cd android
 
 개발용 APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다.
 
+새 버전 배포 시에는 [`docs/release-operations.md`](docs/release-operations.md)의
+버전 증가, APK 업로드, 서버 `appUpdate` 갱신 및 롤백 절차를 따릅니다.
+
 ## 서버 계약
 
 기본 피드는 `GET https://wasans.cloud/api/booth-signal/v1/events`입니다. 서버 응답에는 이벤트 ID, BOOTH ID, 공개 상품 URL, 게시물 제목과 감지 시각만 포함되며 계정 정보·쿠키·다운로드 인증정보는 포함되지 않습니다.

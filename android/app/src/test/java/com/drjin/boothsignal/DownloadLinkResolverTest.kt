@@ -32,6 +32,17 @@ class DownloadLinkResolverTest {
         assertTrue("https://downloads.booth.pm/file/two" in result)
     }
 
+    @Test fun collectsAllDownloadCandidatesIncludingSingleQuotedMarkup() {
+        val html = """
+            <button data-download-url='/downloadables/one'></button>
+            <a href='/downloadables/two'>two</a>
+        """.trimIndent()
+        assertEquals(
+            listOf("https://booth.pm/downloadables/one", "https://booth.pm/downloadables/two"),
+            BoothDownloadLinkResolver.candidates("https://booth.pm/ko/items/123", html)
+        )
+    }
+
     @Test fun classifiesOnlyTemporaryHttpFailuresForAutomaticRetry() {
         assertThrows(BoothTransientException::class.java) {
             BoothDownloadLinkResolver.classifyHttp(429, "test")
@@ -45,5 +56,12 @@ class DownloadLinkResolverTest {
         assertThrows(BoothAuthenticationException::class.java) {
             BoothDownloadLinkResolver.classifyHttp(401, "test")
         }
+    }
+
+    @Test fun updateLinksRequireHttpsWithoutUserInfoOrFragments() {
+        assertTrue(isAllowedUpdateUrl("https://example.com/booth.apk"))
+        assertTrue(!isAllowedUpdateUrl("http://example.com/booth.apk"))
+        assertTrue(!isAllowedUpdateUrl("https://user:pass@example.com/booth.apk"))
+        assertTrue(!isAllowedUpdateUrl("https://example.com/booth.apk#latest"))
     }
 }

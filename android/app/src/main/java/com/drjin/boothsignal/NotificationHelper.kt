@@ -11,7 +11,17 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 class NotificationHelper(private val context: Context) {
-    companion object { private const val CHANNEL = "booth-events" }
+    companion object {
+        private const val CHANNEL = "booth-events"
+
+        internal fun stableNotificationId(sourcePageId: String): Int {
+            var hash = 0x811c9dc5.toInt()
+            sourcePageId.toByteArray(Charsets.UTF_8).forEach { byte ->
+                hash = (hash xor (byte.toInt() and 0xff)) * 16777619
+            }
+            return hash and 0x7fffffff
+        }
+    }
     fun ensureChannel() {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "BOOTH events", NotificationManager.IMPORTANCE_DEFAULT))
@@ -19,12 +29,24 @@ class NotificationHelper(private val context: Context) {
     fun notifyNew(events: List<BoothEvent>) {
         if (events.isEmpty() || android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         ensureChannel()
-        events.take(3).forEach { event ->
-            val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EVENT_ID_EXTRA, event.eventId)
-            val pending = PendingIntent.getActivity(context, event.eventId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            NotificationManagerCompat.from(context).notify(event.eventId.hashCode(), NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("New BOOTH signal")
-                .setContentText(event.productName()).setAutoCancel(true).setContentIntent(pending).build())
+        events.groupBy { it.sourcePageId.ifBlank { "event:${it.eventId}" } }.forEach { (sourcePageId, grouped) ->
+            val first = grouped.first()
+            val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EVENT_ID_EXTRA, first.eventId)
+            val notificationId = stableNotificationId(sourcePageId)
+            val pending = PendingIntent.getActivity(context, notificationId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val inbox = NotificationCompat.InboxStyle()
+                .setSummaryText("${grouped.size}개 상품")
+            grouped.take(8).forEach { inbox.addLine(it.productName()) }
+            val postNumber = sourcePageId.substringAfter("dcinside-post:", "")
+            val title = if (postNumber.isNotBlank()) "디시글 #$postNumber" else "BOOTH 무료 상품"
+            NotificationManagerCompat.from(context).notify(notificationId, NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText("${grouped.size}개 상품이 도착했습니다")
+                .setStyle(inbox)
+                .setNumber(grouped.size)
+                .setAutoCancel(true).setContentIntent(pending).build())
         }
     }
+
 }

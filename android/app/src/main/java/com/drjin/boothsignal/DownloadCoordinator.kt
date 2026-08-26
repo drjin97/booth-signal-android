@@ -31,6 +31,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private const val EVENT_ID_KEY = "eventId"
@@ -55,13 +56,16 @@ object BoothRetryPolicy {
 
 /** Resolves a direct link from a public BOOTH product page and fails closed. */
 object BoothDownloadLinkResolver {
-    private val dataDownloadUrl = Regex("data-download-url\\s*=\\s*[\\\"]([^\\\"]+)[\\\"]", RegexOption.IGNORE_CASE)
-    private val downloadableHref = Regex("href\\s*=\\s*[\\\"]([^\\\"]*/downloadables/[^\\\"]+)[\\\"]", RegexOption.IGNORE_CASE)
+    private val dataDownloadUrl = Regex("""data-download-url\s*=\s*[\"']([^\"']+)[\"']""", RegexOption.IGNORE_CASE)
+    private val downloadableHref = Regex("""href\s*=\s*[\"']([^\"']*/downloadables/[^\"']+)[\"']""", RegexOption.IGNORE_CASE)
     private val client = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
 
-    fun resolve(productUrl: String, cookie: String): String {
+    fun resolve(productUrl: String, cookie: String): String = resolveAll(productUrl, cookie).first()
+
+    /** Resolves every usable candidate on the product page. One stale link must not hide others. */
+    fun resolveAll(productUrl: String, cookie: String): List<String> {
         require(BoothUrlValidator.isAllowed(productUrl)) { "Invalid BOOTH product URL" }
         val request = Request.Builder().url(productUrl).header("Cookie", cookie).get().build()
         client.newCall(request).execute().use { response ->
@@ -71,7 +75,18 @@ object BoothDownloadLinkResolver {
             if (!BoothFreeItemDetector.isFree(html)) throw BoothNotFreeException("BOOTH item is not confirmed free")
             val downloadCandidates = candidates(productUrl, html)
             if (downloadCandidates.isEmpty()) throw BoothLinkGoneException("BOOTH download link is no longer present")
-            downloadCandidates.firstOrNull()?.let { candidate ->
+            val failures = mutableListOf<Throwable>()
+            val usable = downloadCandidates.mapNotNull { candidate ->
+                runCatching { resolveCandidate(candidate, cookie) }
+                    .onFailure { failures += it }
+                    .getOrNull()
+            }.distinct()
+            if (usable.isNotEmpty()) return usable
+            throw failures.firstOrNull() ?: BoothLinkGoneException("BOOTH download link is no longer usable")
+        }
+    }
+
+    private fun resolveCandidate(candidate: String, cookie: String): String {
                 // Reject a direct-link redirect before handing the URL to
                 // DownloadManager. It prevents the authenticated cookie from
                 // being intentionally sent to a cross-host Location header.
@@ -94,8 +109,6 @@ object BoothDownloadLinkResolver {
                         return candidate
                     }
                 }
-            }
-        }
         // BOOTH can require JavaScript or a newer login flow to reveal a link.
         // A background worker cannot safely drive a WebView, so no guessed URL is used.
         throw BoothLinkGoneException("BOOTH download link is no longer usable")
@@ -186,6 +199,53 @@ object DownloadCoordinator {
         )
     }
 
+    /** Rebuilds waiting WorkManager requests so newly selected constraints take effect. */
+    suspend fun reapplyQueuedConstraints(context: Context) = withContext(Dispatchers.IO) {
+        val settings = SettingsStore(context).read()
+        val workManager = WorkManager.getInstance(context)
+        val db = BoothDatabase.get(context)
+        db.events().awaitingDownloads().forEach { event ->
+            workManager.cancelAllWorkByTag(workTag(event.eventId))
+            db.events().setState(event.eventId, LocalState.PENDING.name)
+            if (settings.autoDownload && BoothSessionStore(context).hasSession()) {
+                schedule(context, event, force = true)
+            }
+        }
+    }
+
+    /** Stops pending automatic work without turning it into a terminal failure. */
+    suspend fun cancelQueued(context: Context) = withContext(Dispatchers.IO) {
+        val workManager = WorkManager.getInstance(context)
+        val registry = DownloadRegistry(context)
+        registry.entries().values.map { it.eventId }.distinct().forEach { eventId ->
+            workManager.cancelAllWorkByTag(workTag(eventId))
+        }
+        val db = BoothDatabase.get(context)
+        db.events().awaitingDownloads().forEach { event ->
+            workManager.cancelAllWorkByTag(workTag(event.eventId))
+        }
+        db.events().resetInterruptedDownloads()
+    }
+
+    /** Logout must leave work resumable after the next login, and remove active DM jobs. */
+    fun cancelForSessionClear(context: Context) {
+        val app = context.applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val registry = DownloadRegistry(app)
+            val manager = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            registry.entries().forEach { (id, ticket) ->
+                runCatching { manager.remove(id) }
+                registry.remove(id)
+                WorkManager.getInstance(app).cancelAllWorkByTag(workTag(ticket.eventId))
+            }
+            val db = BoothDatabase.get(app)
+            db.events().awaitingDownloads().forEach { event ->
+                WorkManager.getInstance(app).cancelAllWorkByTag(workTag(event.eventId))
+            }
+            db.events().resetInterruptedDownloads()
+        }
+    }
+
     fun retry(context: Context, event: BoothEvent) {
         WorkManager.getInstance(context).cancelAllWorkByTag(workTag(event.eventId))
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
@@ -223,20 +283,42 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             return Result.success()
         }
         val session = BoothSessionStore(applicationContext).cookies()
-            ?: return fail(db, id, "BOOTH login required")
+            ?: return pendingForMissingSession(db, id)
         return runCatching {
-            val link = BoothDownloadLinkResolver.resolve(event.productUrl, session)
+            val links = BoothDownloadLinkResolver.resolveAll(event.productUrl, session)
             val latest = db.events().find(id) ?: return Result.success()
             if (latest.state() == LocalState.STOPPED) return Result.success()
             db.events().setState(id, DownloadStateMachine.next(latest.state(), DownloadAction.ENQUEUE).name)
-            enqueue(link, session, event, attempt, runId)
+            val fileDao = db.downloadFiles()
+            val previous = fileDao.forEvent(id)
+            val stale = previous.filter { it.candidateIndex >= links.size }
+            stale.forEach { fileDao.delete(id, it.candidateIndex) }
+            val manifest = links.mapIndexed { index, _ ->
+                fileDao.find(id, index) ?: DownloadFile(
+                    eventId = id,
+                    candidateIndex = index
+                )
+            }
+            fileDao.insert(manifest.filter { fileDao.find(id, it.candidateIndex) == null })
+            manifest.filter {
+                it.state == DownloadFileState.PENDING.name ||
+                    it.state == DownloadFileState.FAILED.name
+            }
+                .forEach { file ->
+                    enqueue(links[file.candidateIndex], session, event, file.candidateIndex, attempt, runId)
+                    fileDao.setState(id, file.candidateIndex, DownloadFileState.DOWNLOADING.name)
+                }
             Result.success()
         }.getOrElse { failure ->
-            when (failure) {
+            if (!BoothSessionStore(applicationContext).hasSession() && failure !is CancellationException) {
+                db.events().setState(id, LocalState.PENDING.name)
+            } else when (failure) {
                 is CancellationException -> throw failure
                 is BoothNotFreeException -> db.events().setState(id, LocalState.NOT_FREE.name)
                 is BoothLinkGoneException -> db.events().setState(id, LocalState.EXPIRED.name)
-                is BoothAuthenticationException -> db.events().setState(id, LocalState.FAILED.name)
+                is BoothAuthenticationException -> if (BoothSessionStore(applicationContext).hasSession()) {
+                    db.events().setState(id, LocalState.FAILED.name)
+                } else db.events().setState(id, LocalState.PENDING.name)
                 is IOException -> {
                     db.events().setState(id, LocalState.RETRY_WAIT.name)
                     DownloadCoordinator.scheduleAfterTransientFailure(applicationContext, event, attempt, runId)
@@ -252,7 +334,12 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         return Result.failure(Data.Builder().putString("reason", message).build())
     }
 
-    private suspend fun enqueue(link: String, cookie: String, event: BoothEvent, attempt: Int, runId: Long) {
+    private suspend fun pendingForMissingSession(db: BoothDatabase, id: String): Result {
+        db.events().setState(id, LocalState.PENDING.name)
+        return Result.success()
+    }
+
+    private suspend fun enqueue(link: String, cookie: String, event: BoothEvent, candidateIndex: Int, attempt: Int, runId: Long) {
         require(BoothUrlValidator.isAllowedDownload(link))
         val dm = applicationContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val request = DownloadManager.Request(Uri.parse(link)).apply {
@@ -262,22 +349,22 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             if (Uri.parse(link).host.equals("booth.pm", true)) addRequestHeader("Cookie", cookie)
             setDestinationInExternalFilesDir(
                 applicationContext, Environment.DIRECTORY_DOWNLOADS,
-                "${safeName(event.title)}-$runId-$attempt.part"
+                "${safeName(event.title)}-$runId-$attempt-$candidateIndex.part"
             )
         }
-        DownloadRegistry(applicationContext).put(dm.enqueue(request), DownloadTicket(event.eventId, attempt, runId))
+        DownloadRegistry(applicationContext).put(dm.enqueue(request), DownloadTicket(event.eventId, attempt, runId, candidateIndex))
     }
 
     private fun safeName(title: String): String = title.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(80).ifBlank { "booth-item" }
 }
 
 /** Maps DownloadManager IDs to event IDs without storing any session material. */
-data class DownloadTicket(val eventId: String, val attempt: Int, val runId: Long)
+data class DownloadTicket(val eventId: String, val attempt: Int, val runId: Long, val candidateIndex: Int = 0)
 
 class DownloadRegistry(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("download-registry", Context.MODE_PRIVATE)
     fun put(id: Long, ticket: DownloadTicket) = prefs.edit().putString(
-        id.toString(), "${ticket.eventId}|${ticket.attempt}|${ticket.runId}"
+        id.toString(), "${ticket.eventId}|${ticket.attempt}|${ticket.runId}|${ticket.candidateIndex}"
     ).apply()
     fun ticketFor(id: Long): DownloadTicket? = parse(prefs.getString(id.toString(), null))
     fun eventIdFor(id: Long): String? = ticketFor(id)?.eventId
@@ -292,8 +379,11 @@ class DownloadRegistry(context: Context) {
     private fun parse(value: String?): DownloadTicket? {
         if (value.isNullOrBlank()) return null
         val parts = value.split('|')
-        return if (parts.size == 3) {
-            DownloadTicket(parts[0], parts[1].toIntOrNull() ?: 0, parts[2].toLongOrNull() ?: 0L)
+        return if (parts.size >= 3) {
+            DownloadTicket(
+                parts[0], parts[1].toIntOrNull() ?: 0, parts[2].toLongOrNull() ?: 0L,
+                parts.getOrNull(3)?.toIntOrNull() ?: 0
+            )
         } else DownloadTicket(value, 0, 0L)
     }
 }
@@ -311,7 +401,18 @@ class DownloadCompletionReceiver : BroadcastReceiver() {
 }
 
 object DownloadCompletionProcessor {
+    private val processingIds = ConcurrentHashMap.newKeySet<Long>()
+
     suspend fun process(context: Context, id: Long) {
+        if (!processingIds.add(id)) return
+        try {
+            processOnce(context, id)
+        } finally {
+            processingIds.remove(id)
+        }
+    }
+
+    private suspend fun processOnce(context: Context, id: Long) {
         val registry = DownloadRegistry(context)
         val ticket = registry.ticketFor(id) ?: return
         val eventId = ticket.eventId
@@ -336,31 +437,53 @@ object DownloadCompletionProcessor {
                 val finalUri = SafStorage.selectedTree(context)?.let { tree ->
                     SafStorage.copyToTree(
                         context, tree, Uri.parse(localUri), actualMime,
-                        SafStorage.fileName("${event.productName()}-${event.boothId}", actualMime)
+                        SafStorage.fileName(
+                            "${event.productName()}-${event.boothId}-${(ticket.candidateIndex + 1).toString().padStart(2, '0')}",
+                            actualMime
+                        )
                     ).getOrElse {
                         db.events().setState(eventId, LocalState.FAILED.name)
                         registry.remove(id)
                         return
                     }
                 } ?: Uri.parse(localUri)
-                db.events().setDownloadCompleted(eventId, LocalState.COMPLETED.name, finalUri.toString())
+                val fileDao = db.downloadFiles()
+                if (fileDao.find(eventId, ticket.candidateIndex) == null) {
+                    fileDao.insert(listOf(DownloadFile(eventId, ticket.candidateIndex)))
+                }
+                fileDao.setCompleted(
+                    eventId, ticket.candidateIndex, DownloadFileState.COMPLETED.name, finalUri.toString()
+                )
+                val files = fileDao.forEvent(eventId)
+                val allComplete = files.isNotEmpty() && files.all { it.state == DownloadFileState.COMPLETED.name }
+                if (allComplete) {
+                    val primary = files.firstOrNull()?.localUri ?: finalUri.toString()
+                    db.events().setDownloadCompleted(eventId, LocalState.COMPLETED.name, primary)
+                } else if (db.events().find(eventId)?.state() !in setOf(
+                        LocalState.STOPPED, LocalState.FAILED, LocalState.EXPIRED,
+                        LocalState.NOT_FREE
+                    )) {
+                    db.events().setState(eventId, LocalState.DOWNLOADING.name)
+                }
                 runCatching { ThumbnailStorage.save(context, event) }
                     .getOrNull()?.let { db.events().setThumbnailUri(eventId, it.toString()) }
                 registry.remove(id)
                 if (finalUri.toString() != localUri) manager.remove(id)
-                runCatching {
-                    SessionZipCoordinator.rebuild(context, event.sourcePageId)
-                }
+                if (allComplete) runCatching { SessionZipCoordinator.rebuild(context, event.sourcePageId) }
             } else if (outcome == "failed" && isTransientDownloadFailure(it)) {
                 db.events().setState(eventId, LocalState.RETRY_WAIT.name)
+                db.downloadFiles().setState(eventId, ticket.candidateIndex, DownloadFileState.PENDING.name)
                 registry.remove(id)
                 DownloadCoordinator.scheduleAfterTransientFailure(context, event, ticket.attempt, ticket.runId)
             } else {
                 val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                db.events().setState(
-                    eventId,
-                    if (reason == 404 || reason == 410) LocalState.EXPIRED.name else LocalState.FAILED.name
+                db.downloadFiles().setState(
+                    eventId, ticket.candidateIndex,
+                    DownloadFileState.FAILED.name
                 )
+                val nextState = if (!BoothSessionStore(context).hasSession()) LocalState.PENDING
+                else if (reason == 404 || reason == 410) LocalState.EXPIRED else LocalState.FAILED
+                db.events().setState(eventId, nextState.name)
                 registry.remove(id)
             }
         }
@@ -394,14 +517,25 @@ object SessionZipCoordinator {
         runCatching {
             ZipOutputStream(BufferedOutputStream(FileOutputStream(temporaryZip))).use { out ->
                 items.forEachIndexed { index, item ->
-                    val uri = Uri.parse(item.downloadUri)
-                    val extension = extensionOf(context, uri)
-                    val name = "%02d-%s-%s%s".format(index + 1, safePart(item.productName()).ifBlank { "item" }, item.boothId, extension)
-                    out.putNextEntry(ZipEntry(name))
-                    SafStorage.openInput(context, uri).use { input ->
-                        BufferedInputStream(input).use { it.copyTo(out) }
+                    val files = db.downloadFiles().forEvent(item.eventId)
+                        .filter { it.state == DownloadFileState.COMPLETED.name && !it.localUri.isNullOrBlank() }
+                    // Legacy events have only downloadUri. New events use one
+                    // manifest row per resolved candidate.
+                    val artifacts = if (files.isEmpty()) {
+                        listOf(index to Uri.parse(requireNotNull(item.downloadUri)))
+                    } else files.map { it.candidateIndex to Uri.parse(requireNotNull(it.localUri)) }
+                    artifacts.forEach { (candidateIndex, uri) ->
+                        val extension = extensionOf(context, uri)
+                        val name = "%02d-%s-%s-%02d%s".format(
+                            index + 1, safePart(item.productName()).ifBlank { "item" },
+                            item.boothId, candidateIndex + 1, extension
+                        )
+                        out.putNextEntry(ZipEntry(name))
+                        SafStorage.openInput(context, uri).use { input ->
+                            BufferedInputStream(input).use { it.copyTo(out) }
+                        }
+                        out.closeEntry()
                     }
-                    out.closeEntry()
                     item.thumbnailUri?.let(Uri::parse)?.let { preview ->
                         val previewExtension = extensionOf(context, preview)
                         val previewName = "%02d-%s-%s-preview%s".format(

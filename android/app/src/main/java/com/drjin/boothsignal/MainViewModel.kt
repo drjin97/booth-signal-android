@@ -57,6 +57,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!shouldRetry) break
                 delay(if (attempt == 0) 1_500L else 3_000L)
             }
+            _settings.value = store.read()
             lastFailure?.let { _error.value = it.message ?: "Refresh failed" }
             _refreshing.value = false
         }
@@ -71,13 +72,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setAutoDownload(value: Boolean) {
         store.setAutoDownload(value); _settings.update { it.copy(autoDownload = value) }
-        if (value) viewModelScope.launch {
-            events.value.filter { it.state() == LocalState.PENDING }
-                .forEach { DownloadCoordinator.scheduleIfNeeded(getApplication(), it) }
+        viewModelScope.launch {
+            if (value) {
+                events.value.filter { it.state() in setOf(LocalState.PENDING, LocalState.RETRY_WAIT) }
+                    .forEach { DownloadCoordinator.scheduleIfNeeded(getApplication(), it) }
+            } else DownloadCoordinator.cancelQueued(getApplication())
         }
     }
-    fun setDownloadWifiOnly(value: Boolean) { store.setDownloadWifiOnly(value); _settings.update { it.copy(downloadWifiOnly = value) } }
-    fun setChargingOnly(value: Boolean) { store.setChargingOnly(value); _settings.update { it.copy(chargingOnly = value) } }
+    fun setDownloadWifiOnly(value: Boolean) {
+        store.setDownloadWifiOnly(value); _settings.update { it.copy(downloadWifiOnly = value) }
+        viewModelScope.launch { DownloadCoordinator.reapplyQueuedConstraints(getApplication()) }
+    }
+    fun setChargingOnly(value: Boolean) {
+        store.setChargingOnly(value); _settings.update { it.copy(chargingOnly = value) }
+        viewModelScope.launch { DownloadCoordinator.reapplyQueuedConstraints(getApplication()) }
+    }
     fun setSaveLocation(value: String?) { store.setSaveLocation(value); _settings.update { it.copy(saveLocation = value) } }
     fun startDownload(event: BoothEvent) = DownloadCoordinator.schedule(getApplication(), event, force = true)
     fun retryDownload(event: BoothEvent) = DownloadCoordinator.retry(getApplication(), event)
