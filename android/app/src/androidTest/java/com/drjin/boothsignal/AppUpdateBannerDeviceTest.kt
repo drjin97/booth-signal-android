@@ -10,6 +10,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,20 +26,19 @@ class AppUpdateBannerDeviceTest {
         val previousCookies = session.cookies()
         val installedCode = context.packageManager
             .getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+        val serverUpdate = runBlocking { BoothFeedClient().fetch(after = null, limit = 1).appUpdate }
+        assertTrue("The public feed did not advertise an update", serverUpdate != null)
+        assertTrue(
+            "The public feed did not require an update for the installed client",
+            serverUpdate?.minimumVersionCode?.let { it > installedCode } == true
+        )
         val scenario = try {
             // InitialSetup only needs non-empty local values for this UI check;
             // no real account or storage permission is created by the test.
             settings.setSaveLocation("content://booth-signal/device-test")
             settings.setAutoDownload(false)
             settings.setPeriodic(false)
-            settings.setAppUpdate(
-                AppUpdateInfo(
-                    latestVersionCode = installedCode + 1,
-                    latestVersionName = "test-next",
-                    minimumVersionCode = installedCode + 1,
-                    url = "https://example.com/booth-signal-test.apk"
-                )
-            )
+            settings.setAppUpdate(requireNotNull(serverUpdate))
             session.saveCookies("device-test-session")
             ActivityScenario.launch(MainActivity::class.java)
         } catch (throwable: Throwable) {
