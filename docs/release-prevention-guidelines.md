@@ -84,6 +84,12 @@ adb -s "$TEST_DEVICE_SERIAL" shell am instrument -w -r \
 기기 확인, 설치, 실행, logcat, instrumentation 모두 같은 serial을 써야
 한다. 다른 작업용 기기는 조회·설치·테스트 대상에 포함하지 않는다.
 
+업데이트 메타데이터를 이미 이해하는 지원 구버전도 지정 기기에 설치해
+`앱 업데이트가 필요합니다` 알림을 확인한다. 앱 업데이트 안내 기능이
+존재하지 않는 더 오래된 버전은 서버 배너로 소급할 수 없으므로, 해당
+버전에서 자동 알람을 기대하지 말고 새 APK 직접 설치 경로를 릴리즈 노트에
+명시한다.
+
 ## 4. APK와 서버 메타데이터를 순서대로 공개한다
 
 서버가 아직 존재하지 않는 APK URL을 광고하지 않도록 순서를 지킨다.
@@ -131,6 +137,7 @@ adb -s "$TEST_DEVICE_SERIAL" shell am instrument -w -r \
 
 - 단위 테스트·Lint·APK/테스트 APK 빌드 통과
 - 필요한 경우 지정 기기에서 Migration과 실행 확인
+- 지원 구버전에서 업데이트 알람 표시 확인 또는 직접 설치 경로 기록
 - Git 커밋·태그·GitHub Release 자산 일치
 - Release 자산 URL HTTP 200
 - 서버 systemd active 및 public feed의 `appUpdate` 일치
