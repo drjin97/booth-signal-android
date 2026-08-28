@@ -14,7 +14,7 @@ abstract class BoothDatabase : RoomDatabase() {
         @Volatile private var instance: BoothDatabase? = null
         fun get(context: Context): BoothDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BoothDatabase::class.java, "booth-signal.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                .addMigrations(*allMigrations).build().also { instance = it }
         }
 
         val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
@@ -44,8 +44,15 @@ abstract class BoothDatabase : RoomDatabase() {
                         "state TEXT NOT NULL, " +
                         "PRIMARY KEY(eventId, candidateIndex))"
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_download_files_eventId ON download_files(eventId)")
+                // 1.0.5 accidentally created this index even though DownloadFile
+                // does not declare it. Remove it so Room's expected schema and
+                // the on-disk schema are identical, including after a partial
+                // failed upgrade that left the index behind at user_version 3.
+                db.execSQL("DROP INDEX IF EXISTS index_download_files_eventId")
             }
         }
+
+        private val allMigrations
+            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

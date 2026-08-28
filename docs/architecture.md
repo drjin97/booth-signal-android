@@ -56,10 +56,10 @@ Success response:
   ],
   "nextCursor": "opaque-or-null",
   "appUpdate": {
-    "latestVersionCode": 6,
-    "latestVersionName": "1.0.5",
+    "latestVersionCode": 7,
+    "latestVersionName": "1.1.0",
     "minimumVersionCode": 5,
-    "url": "https://github.com/drjin97/booth-signal-android/releases/download/v1.0.5/booth-signal-1.0.5.apk"
+    "url": "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.0/booth-signal-1.1.0.apk"
   }
 }
 ```
@@ -112,6 +112,8 @@ existing event IDs are merged before replacement.
   `expired`. It has a unique index on `eventId`, plus one local manifest row per
   resolved download candidate. The manifest stores only candidate position,
   completion state, and local URI; authenticated BOOTH URLs are never persisted.
+  Schema migrations are tested against legacy, failed/partial, and fresh
+  databases before a release.
 - Notifications are grouped into one InboxStyle notification per `sourcePageId`
   (normally one DCInside post), with a stable notification ID and a deep link
   to the first local event detail. They never contain credentials or direct

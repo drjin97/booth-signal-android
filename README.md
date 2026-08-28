@@ -35,8 +35,10 @@ cd android
 
 개발용 APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다.
 
-새 버전 배포 시에는 [`docs/release-operations.md`](docs/release-operations.md)의
-버전 증가, APK 업로드, 서버 `appUpdate` 갱신 및 롤백 절차를 따릅니다.
+새 버전 배포 시에는 [실행 체크리스트](docs/release-checklist.md)와
+[재발 방지 지침](docs/release-prevention-guidelines.md)을 먼저 따르고,
+[서버 배포 절차](docs/release-operations.md)의 `appUpdate` 갱신 및 롤백
+절차를 적용합니다.
 
 ## 서버 계약
 

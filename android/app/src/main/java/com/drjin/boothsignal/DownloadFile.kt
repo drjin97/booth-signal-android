@@ -39,4 +39,10 @@ interface DownloadFileDao {
 
     @Query("UPDATE download_files SET state = :state WHERE eventId = :eventId AND candidateIndex = :candidateIndex")
     suspend fun setState(eventId: String, candidateIndex: Int, state: String)
+
+    @Query("UPDATE download_files SET state = 'PENDING' WHERE eventId = :eventId AND state != 'COMPLETED'")
+    suspend fun resetIncomplete(eventId: String)
+
+    @Query("UPDATE download_files SET state = 'PENDING' WHERE state = 'DOWNLOADING'")
+    suspend fun resetInterrupted()
 }

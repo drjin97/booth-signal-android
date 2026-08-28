@@ -5,7 +5,7 @@ android {
     namespace = "com.drjin.boothsignal"; compileSdk = 35
     defaultConfig {
         applicationId = "com.drjin.boothsignal"; minSdk = 26; targetSdk = 35
-        versionCode = 6; versionName = "1.0.5"
+        versionCode = 7; versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BACKEND_BASE_URL", "\"$boothBackendBaseUrl\"")
         buildConfigField("String", "SOURCE_PAGE_ID", "\"$boothSourcePageId\"")

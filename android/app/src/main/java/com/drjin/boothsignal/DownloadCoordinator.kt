@@ -225,6 +225,7 @@ object DownloadCoordinator {
             workManager.cancelAllWorkByTag(workTag(event.eventId))
         }
         db.events().resetInterruptedDownloads()
+        db.downloadFiles().resetInterrupted()
     }
 
     /** Logout must leave work resumable after the next login, and remove active DM jobs. */
@@ -243,20 +244,25 @@ object DownloadCoordinator {
                 WorkManager.getInstance(app).cancelAllWorkByTag(workTag(event.eventId))
             }
             db.events().resetInterruptedDownloads()
+            db.downloadFiles().resetInterrupted()
         }
     }
 
     fun retry(context: Context, event: BoothEvent) {
         WorkManager.getInstance(context).cancelAllWorkByTag(workTag(event.eventId))
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            BoothDatabase.get(context).events().setState(event.eventId, LocalState.PENDING.name)
+            val db = BoothDatabase.get(context)
+            db.events().setState(event.eventId, LocalState.PENDING.name)
+            db.downloadFiles().resetIncomplete(event.eventId)
             schedule(context, event, force = true)
         }
     }
 
     fun stop(context: Context, event: BoothEvent) {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            BoothDatabase.get(context).events().setState(event.eventId, LocalState.STOPPED.name)
+            val db = BoothDatabase.get(context)
+            db.events().setState(event.eventId, LocalState.STOPPED.name)
+            db.downloadFiles().resetIncomplete(event.eventId)
             WorkManager.getInstance(context).cancelAllWorkByTag(workTag(event.eventId))
             DownloadRegistry(context).idsFor(event.eventId).forEach {
                 (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(it)
@@ -432,7 +438,13 @@ object DownloadCompletionProcessor {
             }
             val db = BoothDatabase.get(context)
             val event = db.events().find(eventId) ?: run { registry.remove(id); return }
+            if (event.state() in setOf(LocalState.STOPPED, LocalState.EXPIRED, LocalState.NOT_FREE)) {
+                registry.remove(id)
+                runCatching { manager.remove(id) }
+                return
+            }
             if (outcome == "complete") {
+                val fileDao = db.downloadFiles()
                 val actualMime = SafStorage.detectMime(context, Uri.parse(localUri), mediaType)
                 val finalUri = SafStorage.selectedTree(context)?.let { tree ->
                     SafStorage.copyToTree(
@@ -442,12 +454,19 @@ object DownloadCompletionProcessor {
                             actualMime
                         )
                     ).getOrElse {
+                        // The DownloadManager transfer succeeded, but the
+                        // user-selected destination may be unavailable. Leave
+                        // this candidate retryable instead of marooning it in
+                        // DOWNLOADING forever.
+                        fileDao.setState(
+                            eventId, ticket.candidateIndex, DownloadFileState.PENDING.name
+                        )
                         db.events().setState(eventId, LocalState.FAILED.name)
                         registry.remove(id)
+                        runCatching { manager.remove(id) }
                         return
                     }
                 } ?: Uri.parse(localUri)
-                val fileDao = db.downloadFiles()
                 if (fileDao.find(eventId, ticket.candidateIndex) == null) {
                     fileDao.insert(listOf(DownloadFile(eventId, ticket.candidateIndex)))
                 }
