@@ -42,7 +42,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-spellchecker: true
           disable-animations: true
-          script: cd android && ./gradlew :app:connectedDebugAndroidTest
+          script: cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.appUpdateFeed=fake
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4

@@ -69,6 +69,7 @@ adb -s "$TEST_DEVICE_SERIAL" install -r app/build/outputs/apk/debug/app-debug.ap
 adb -s "$TEST_DEVICE_SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s "$TEST_DEVICE_SERIAL" shell am instrument -w -r \
   -e package com.drjin.boothsignal \
+  -e appUpdateFeed public \
   com.drjin.boothsignal.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
@@ -119,6 +120,8 @@ curl -fIL "https://github.com/drjin97/booth-signal-android/releases/download/$RE
 - [ ] 업데이트 안내 기능이 있는 지원 구버전을 설치해
       `앱 업데이트가 필요합니다`가 표시되는지 확인했다. 기능이 없던 더
       오래된 버전은 직접 설치 경로를 릴리즈 노트에 기록했다.
+- [ ] CI의 `AppUpdateBannerDeviceTest`는 네트워크 없는 가짜 피드로도 통과하고,
+      지정 기기에서는 `appUpdateFeed=public`으로 실제 공개 피드를 확인했다.
 - [ ] 새로고침, 알림, 필요 시 무료 상품 다운로드를 확인했다.
 - [ ] 크래시와 서버 오류 로그를 짧게 관찰했다.
 - [ ] 릴리즈 노트에 변경·테스트·알려진 제한을 기록했다.

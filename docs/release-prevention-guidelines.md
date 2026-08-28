@@ -88,7 +88,9 @@ adb -s "$TEST_DEVICE_SERIAL" shell am instrument -w -r \
 `앱 업데이트가 필요합니다` 알림을 확인한다. 앱 업데이트 안내 기능이
 존재하지 않는 더 오래된 버전은 서버 배너로 소급할 수 없으므로, 해당
 버전에서 자동 알람을 기대하지 말고 새 APK 직접 설치 경로를 릴리즈 노트에
-명시한다.
+명시한다. `AppUpdateBannerDeviceTest`는 CI에서 외부 DNS에 의존하지 않도록
+기본적으로 가짜 피드를 사용하고, 실제 공개 피드 검증은 지정 기기에서
+`-e appUpdateFeed public`을 명시해 별도로 실행한다.
 
 ## 4. APK와 서버 메타데이터를 순서대로 공개한다
 

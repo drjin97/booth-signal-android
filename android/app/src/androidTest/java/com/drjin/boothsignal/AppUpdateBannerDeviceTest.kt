@@ -26,10 +26,24 @@ class AppUpdateBannerDeviceTest {
         val previousCookies = session.cookies()
         val installedCode = context.packageManager
             .getPackageInfo(context.packageName, 0).longVersionCode.toInt()
-        val serverUpdate = runBlocking { BoothFeedClient().fetch(after = null, limit = 1).appUpdate }
-        assertTrue("The public feed did not advertise an update", serverUpdate != null)
+        val feedMode = InstrumentationRegistry.getArguments().getString("appUpdateFeed")
+            .orEmpty().ifBlank { "fake" }
+        val serverUpdate = when (feedMode) {
+            "public" -> runBlocking { BoothFeedClient().fetch(after = null, limit = 1).appUpdate }
+            "fake" -> AppUpdateInfo(
+                latestVersionCode = installedCode + 1,
+                latestVersionName = "test",
+                minimumVersionCode = installedCode + 1,
+                url = "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.0/booth-signal-1.1.0.apk"
+            )
+            else -> error("Unsupported appUpdateFeed=$feedMode; use public or fake")
+        }
         assertTrue(
-            "The public feed did not require an update for the installed client",
+            "The $feedMode update feed did not advertise an update",
+            serverUpdate != null
+        )
+        assertTrue(
+            "The $feedMode update feed did not require an update for the installed client",
             serverUpdate?.minimumVersionCode?.let { it > installedCode } == true
         )
         val scenario = try {
