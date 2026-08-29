@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [BoothEvent::class, DownloadFile::class], version = 4, exportSchema = false)
+@Database(entities = [BoothEvent::class, DownloadFile::class], version = 5, exportSchema = false)
 abstract class BoothDatabase : RoomDatabase() {
     abstract fun events(): BoothDao
     abstract fun downloadFiles(): DownloadFileDao
@@ -52,7 +52,24 @@ abstract class BoothDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // EXPIRED was produced only by the old client-side 36-hour
+                // rule. Remove those unfinished rows so a new server snapshot
+                // can re-add an actually active item without preserving a
+                // false local expiration label.
+                db.execSQL("DELETE FROM events WHERE localState = 'EXPIRED'")
+                // Older clients also made a local free/paid decision. Treat
+                // those rows as server-managed history; a current snapshot
+                // can re-add the event only after the server confirms it.
+                db.execSQL("UPDATE events SET localState = 'SERVER_REMOVED' WHERE localState = 'NOT_FREE'")
+                db.execSQL(
+                    "DELETE FROM download_files WHERE eventId NOT IN (SELECT eventId FROM events)"
+                )
+            }
+        }
+
         private val allMigrations
-            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     }
 }

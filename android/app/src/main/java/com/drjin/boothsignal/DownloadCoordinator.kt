@@ -39,7 +39,6 @@ private const val ATTEMPT_KEY = "attempt"
 private const val RUN_ID_KEY = "runId"
 private const val ATTEMPTS_PER_ROUND = 3
 private const val RETRY_ROUND_DELAY_MINUTES = 10L
-class BoothNotFreeException(message: String) : Exception(message)
 class BoothTransientException(message: String) : IOException(message)
 class BoothAuthenticationException(message: String) : Exception(message)
 class BoothLinkGoneException(message: String) : Exception(message)
@@ -72,7 +71,6 @@ object BoothDownloadLinkResolver {
             if (response.isRedirect) throw BoothAuthenticationException("BOOTH login expired")
             classifyHttp(response.code, "BOOTH page")
             val html = response.body?.string().orEmpty()
-            if (!BoothFreeItemDetector.isFree(html)) throw BoothNotFreeException("BOOTH item is not confirmed free")
             val downloadCandidates = candidates(productUrl, html)
             if (downloadCandidates.isEmpty()) throw BoothLinkGoneException("BOOTH download link is no longer present")
             val failures = mutableListOf<Throwable>()
@@ -154,12 +152,10 @@ object DownloadCoordinator {
         delay: Long = 0,
         delayUnit: TimeUnit = TimeUnit.SECONDS
     ) {
-        if (event.isSignalExpired()) {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                BoothDatabase.get(context).events().setState(event.eventId, LocalState.EXPIRED.name)
-            }
-            return
-        }
+        if (event.state() in setOf(
+                LocalState.STOPPED, LocalState.COMPLETED, LocalState.SERVER_REMOVED,
+                LocalState.EXPIRED
+            )) return
         val settings = SettingsStore(context).read()
         if ((!settings.autoDownload && !force) || !BoothSessionStore(context).hasSession()) return
         val network = if (settings.downloadWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
@@ -283,17 +279,18 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val runId = inputData.getLong(RUN_ID_KEY, System.currentTimeMillis())
         val db = BoothDatabase.get(applicationContext)
         val event = db.events().find(id) ?: return Result.failure()
-        if (event.state() == LocalState.STOPPED || event.state() == LocalState.COMPLETED) return Result.success()
-        if (event.isSignalExpired()) {
-            db.events().setState(id, LocalState.EXPIRED.name)
-            return Result.success()
-        }
+        if (event.state() in setOf(
+                LocalState.STOPPED, LocalState.COMPLETED, LocalState.SERVER_REMOVED,
+                LocalState.EXPIRED
+            )) return Result.success()
         val session = BoothSessionStore(applicationContext).cookies()
             ?: return pendingForMissingSession(db, id)
         return runCatching {
             val links = BoothDownloadLinkResolver.resolveAll(event.productUrl, session)
             val latest = db.events().find(id) ?: return Result.success()
-            if (latest.state() == LocalState.STOPPED) return Result.success()
+            if (latest.state() in setOf(LocalState.STOPPED, LocalState.SERVER_REMOVED, LocalState.EXPIRED)) {
+                return Result.success()
+            }
             db.events().setState(id, DownloadStateMachine.next(latest.state(), DownloadAction.ENQUEUE).name)
             val fileDao = db.downloadFiles()
             val previous = fileDao.forEvent(id)
@@ -320,8 +317,10 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 db.events().setState(id, LocalState.PENDING.name)
             } else when (failure) {
                 is CancellationException -> throw failure
-                is BoothNotFreeException -> db.events().setState(id, LocalState.NOT_FREE.name)
-                is BoothLinkGoneException -> db.events().setState(id, LocalState.EXPIRED.name)
+                // A direct BOOTH URL can disappear independently of the
+                // server-owned signal lifetime. Keep this as a download error;
+                // only a server snapshot can remove a signal from the queue.
+                is BoothLinkGoneException -> db.events().setState(id, LocalState.FAILED.name)
                 is BoothAuthenticationException -> if (BoothSessionStore(applicationContext).hasSession()) {
                     db.events().setState(id, LocalState.FAILED.name)
                 } else db.events().setState(id, LocalState.PENDING.name)
@@ -438,7 +437,10 @@ object DownloadCompletionProcessor {
             }
             val db = BoothDatabase.get(context)
             val event = db.events().find(eventId) ?: run { registry.remove(id); return }
-            if (event.state() in setOf(LocalState.STOPPED, LocalState.EXPIRED, LocalState.NOT_FREE)) {
+            if (event.state() in setOf(
+                    LocalState.STOPPED, LocalState.SERVER_REMOVED, LocalState.EXPIRED,
+                    LocalState.NOT_FREE
+                )) {
                 registry.remove(id)
                 runCatching { manager.remove(id) }
                 return
@@ -479,7 +481,7 @@ object DownloadCompletionProcessor {
                     val primary = files.firstOrNull()?.localUri ?: finalUri.toString()
                     db.events().setDownloadCompleted(eventId, LocalState.COMPLETED.name, primary)
                 } else if (db.events().find(eventId)?.state() !in setOf(
-                        LocalState.STOPPED, LocalState.FAILED, LocalState.EXPIRED,
+                        LocalState.STOPPED, LocalState.FAILED, LocalState.SERVER_REMOVED, LocalState.EXPIRED,
                         LocalState.NOT_FREE
                     )) {
                     db.events().setState(eventId, LocalState.DOWNLOADING.name)
@@ -495,13 +497,15 @@ object DownloadCompletionProcessor {
                 registry.remove(id)
                 DownloadCoordinator.scheduleAfterTransientFailure(context, event, ticket.attempt, ticket.runId)
             } else {
-                val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                 db.downloadFiles().setState(
                     eventId, ticket.candidateIndex,
                     DownloadFileState.FAILED.name
                 )
+                // DownloadManager's 404/410 describes this signed file request,
+                // not the server's signal validity. The next server snapshot
+                // decides whether the event remains eligible.
                 val nextState = if (!BoothSessionStore(context).hasSession()) LocalState.PENDING
-                else if (reason == 404 || reason == 410) LocalState.EXPIRED else LocalState.FAILED
+                else LocalState.FAILED
                 db.events().setState(eventId, nextState.name)
                 registry.remove(id)
             }

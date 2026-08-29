@@ -688,7 +688,8 @@ private fun stateLabel(state: LocalState): String = when (state) {
     LocalState.STOPPED -> "중지됨"
     LocalState.NOT_FREE -> "무료 아님"
     LocalState.SKIPPED -> "건너뜀"
-    LocalState.EXPIRED -> "기간 만료"
+    LocalState.SERVER_REMOVED -> "서버 제외"
+    LocalState.EXPIRED -> "이전 만료 기록"
 }
 
 private fun friendlyTime(value: String): String = runCatching {

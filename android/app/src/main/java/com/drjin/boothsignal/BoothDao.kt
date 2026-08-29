@@ -23,6 +23,9 @@ interface BoothDao {
     @Query("SELECT * FROM events WHERE localState IN ('PENDING', 'RETRY_WAIT') ORDER BY detectedAt ASC, eventId ASC")
     suspend fun awaitingDownloads(): List<BoothEvent>
 
+    @Query("SELECT * FROM events WHERE (:sourcePageId = '' OR sourcePageId = :sourcePageId) AND localState IN ('PENDING', 'OPENED', 'DOWNLOADING', 'RETRY_WAIT')")
+    suspend fun serverManagedEvents(sourcePageId: String): List<BoothEvent>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNew(events: List<BoothEvent>)
 
@@ -52,9 +55,6 @@ interface BoothDao {
 
     @Query("UPDATE events SET zipUri = :zipUri WHERE eventId = :id")
     suspend fun setZipUri(id: String, zipUri: String)
-
-    @Query("UPDATE events SET localState = 'EXPIRED' WHERE detectedAt < :before AND localState IN ('PENDING', 'RETRY_WAIT')")
-    suspend fun expireBefore(before: String)
 
     @Query("DELETE FROM events WHERE title LIKE '[TEST%'")
     suspend fun deleteDevelopmentTestEvents()

@@ -51,6 +51,10 @@ the service again. Do not delete the new GitHub Release while investigating.
 - Version 1.1.0 keeps Room schema version 4 and repairs the 1.0.5 v3-to-v4
   migration in place. This avoids creating a new forward-only schema that the
   1.0.5 rollback binary could not open.
+- Version 1.1.1 uses Room schema version 5 to remove legacy client-side
+  `EXPIRED`/`NOT_FREE` rows. The server now owns free-item eligibility and the
+  Android client consumes a complete server snapshot without a local signal
+  lifetime.
 - If a future release changes the Room schema, treat rollback compatibility as a
   separate release decision; Android Room does not provide automatic downgrades.
 
@@ -71,6 +75,12 @@ the service again. Do not delete the new GitHub Release while investigating.
   code.
 - Notifications remain grouped by `sourcePageId` so one DCInside post produces
   one expandable notification.
+- BOOTH Signal availability is server-owned. The server must publish only
+  individually archived items that pass the shared `price_min == 0` check and
+  AirDrop downloadable-link discovery. The Android client must not apply a
+  fixed signal lifetime or translate DownloadManager 404/410 into signal
+  expiration; see the server-side
+  `booth-signal-availability-guidelines.md` runbook.
 
 SHA or hash-based integrity verification is intentionally outside this project
 workflow by user direction. Release verification uses build/test results,

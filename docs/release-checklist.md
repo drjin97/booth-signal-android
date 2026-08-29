@@ -38,6 +38,12 @@ rg -n "BOOTH_SIGNAL_APP_|booth-signal-[0-9]" \
       롤백 가능성을 판단했다.
 - [ ] 마이그레이션 테스트 fixture에 구버전·실패/부분 상태·현재 상태·신규
       DB가 포함되어 있다.
+- [ ] BOOTH Signal 변경이라면 `processed_items`의 개별 `archived`만 후보로
+      삼고, AssetCatalog의 `price_min == 0` 및 AirDrop의 실제
+      `downloadables` 검사를 서버에서 수행하는지 확인했다. bundle/failure
+      기록은 공개 projection에 들어가지 않는다.
+- [ ] Android에 `detectedAt` 기반 신호 만료, 무료/유료 재판정, 또는
+      DownloadManager 404/410을 `EXPIRED`로 바꾸는 코드가 없다.
 
 ## 2. 빌드와 자동 테스트
 
@@ -112,6 +118,8 @@ curl -fIL "https://github.com/drjin97/booth-signal-android/releases/download/$RE
 - [ ] 로컬 loopback API와 외부 HTTPS API의 `appUpdate` 네 값이 APK와
       정확히 같다.
 - [ ] 실패 시 새 네 값을 이전 값으로 복원하고 서비스를 재시작할 수 있다.
+- [ ] 서버 projection을 재생성한 뒤 최근 개별 성공 항목만 남고, 실패·무시
+      항목과 유료·삭제·다운로드 링크 없는 항목이 빠지는지 확인했다.
 
 ## 5. 릴리즈 후 확인과 기록
 

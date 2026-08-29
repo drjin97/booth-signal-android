@@ -11,7 +11,7 @@ BOOTH 한정 무료 상품 신호를 받아 휴대폰의 BOOTH 로그인 세션�
 - 실패 시 회당 3회 재시도 후 10분 간격 재예약
 - 사용자 선택 폴더에 상품 ZIP과 미리보기 이미지 저장
 - 게시물 단위 로컬 묶음 ZIP 생성
-- 36시간 이벤트 보존과 백그라운드 동기화 감시
+- 서버가 관리하는 현재 무료·다운로드 가능 이벤트 목록과 백그라운드 동기화 감시
 - 한국어 UI, 라이트·다크 테마, 상품 상태 배지
 
 ## 개인정보 보호
@@ -22,7 +22,8 @@ BOOTH 한정 무료 상품 신호를 받아 휴대폰의 BOOTH 로그인 세션�
 - 공개 BOOTH 상품 메타데이터 요청에는 로그인 쿠키를 첨부하지 않습니다.
 
 상세한 경계와 설계는 [`docs/security.md`](docs/security.md) 및
-[`docs/architecture.md`](docs/architecture.md)를 참고하세요.
+[`docs/architecture.md`](docs/architecture.md)를 참고하세요. 무료 여부와
+신호 유효성은 앱이 아니라 서버 projection이 결정합니다.
 
 ## 빌드
 
@@ -42,4 +43,4 @@ cd android
 
 ## 서버 계약
 
-기본 피드는 `GET https://wasans.cloud/api/booth-signal/v1/events`입니다. 서버 응답에는 이벤트 ID, BOOTH ID, 공개 상품 URL, 게시물 제목과 감지 시각만 포함되며 계정 정보·쿠키·다운로드 인증정보는 포함되지 않습니다.
+기본 피드는 `GET https://wasans.cloud/api/booth-signal/v1/events`입니다. 서버가 Catalog의 무료 가격 판정과 AirDrop의 다운로드 가능 판정을 통과한 항목만 목록으로 관리합니다. 앱은 전체 서버 snapshot을 받아 목록에서 제외된 대기 항목을 정리하며, 자체 시간 기준으로 신호를 만료시키지 않습니다. 응답에는 이벤트 ID, BOOTH ID, 공개 상품 URL, 게시물 제목과 감지 시각만 포함되며 계정 정보·쿠키·다운로드 인증정보는 포함되지 않습니다.

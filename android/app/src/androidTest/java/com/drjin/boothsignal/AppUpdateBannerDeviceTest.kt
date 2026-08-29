@@ -34,7 +34,7 @@ class AppUpdateBannerDeviceTest {
                 latestVersionCode = installedCode + 1,
                 latestVersionName = "test",
                 minimumVersionCode = installedCode + 1,
-                url = "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.0/booth-signal-1.1.0.apk"
+                url = "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.1/booth-signal-1.1.1.apk"
             )
             else -> error("Unsupported appUpdateFeed=$feedMode; use public or fake")
         }

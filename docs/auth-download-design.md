@@ -24,11 +24,15 @@ be opened or queued. AirDrop URLs, arbitrary redirect hosts, and server-provided
 download tokens are rejected. A resolved file URL is used only in memory to
 create a local download request; it is never sent to the server.
 
-Before resolving file links, the client fetches the product page with the
-device-local session and requires a free/zero-price marker. Every usable
-candidate link on that page is queued. A server event is a hint, not an
-authorization to download a paid item. Items that fail this check are marked
-`not_free` and are never queued.
+The server owns signal eligibility: it publishes an item only after the shared
+AssetCatalog price rule and AirDrop downloadable-link discovery both pass. The
+client fetches that server-approved product page with the device-local session
+only to resolve the currently usable file links. It does not parse price,
+apply a local free/paid rule, assign signal expiration, or turn a file 404/410
+into signal expiration. If the page no longer exposes a usable link, the
+download is recorded as a normal failure and the next server snapshot decides
+whether the event remains eligible. `not_free` is retained only as a legacy
+state for databases created by older clients; new code never creates it.
 
 Events include a public `sourcePageId` (the server's source post identifier).
 Completed downloads with the same `sourcePageId` are grouped into a local ZIP

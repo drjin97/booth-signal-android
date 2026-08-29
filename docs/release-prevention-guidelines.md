@@ -11,11 +11,11 @@
 한 릴리즈는 다음 값을 함께 기록한다.
 
 ```text
-APP_VERSION_NAME=1.1.0
-APP_VERSION_CODE=7
-RELEASE_TAG=v1.1.0
-APK_NAME=booth-signal-1.1.0.apk
-MINIMUM_VERSION_CODE=7
+APP_VERSION_NAME=1.1.1
+APP_VERSION_CODE=8
+RELEASE_TAG=v1.1.1
+APK_NAME=booth-signal-1.1.1.apk
+MINIMUM_VERSION_CODE=8
 ```
 
 - `versionName`만 바꾸지 않는다. Android 업데이트 비교는
@@ -145,3 +145,31 @@ adb -s "$TEST_DEVICE_SERIAL" shell am instrument -w -r \
 - 서버 systemd active 및 public feed의 `appUpdate` 일치
 - 직전 릴리즈와 롤백 방법 보존
 - 이번 변경과 남은 위험을 릴리즈 문서/위키에 기록
+
+## 8. BOOTH 신호 유효성은 서버가 소유한다
+
+- Android는 `detectedAt + N시간` 같은 자체 만료 규칙을 만들거나, BOOTH
+  다운로드 URL의 404/410을 신호 만료로 바꾸지 않는다. 서명된 직접 다운로드
+  URL은 신호의 유효기간과 별개로 실패할 수 있다.
+- 무료/유료 여부도 Android가 다시 판정하지 않는다. 서버가 Catalog의
+  `price_min == 0`과 AirDrop의 실제 다운로드 가능 링크 검사를 통과시킨
+  항목만 앱으로 보낸다. 앱은 받은 항목의 링크를 해석하고 허용된 호스트만
+  다운로드한다. 페이지가 바뀌어 링크가 사라지면 다운로드 실패로 기록하고,
+  다음 서버 snapshot이 신호의 포함 여부를 결정한다.
+- 서버 projection은 AirDrop 번들의 `booth_ids` 전체를 신호로 복사하지 않는다.
+  번들 하나에 성공·실패 항목이 함께 들어갈 수 있으므로, 성공적으로 보관된
+  개별 item만 후보로 사용한다.
+- 후보는 AssetCatalog와 같은 `price_min == 0` 규칙을 현재 BOOTH 페이지에
+  적용하고, AirDrop의 실제 `downloadables` 탐색까지 통과한 경우에만 공개한다.
+  유료·상품 삭제·다운로드 링크 없음은 서버에서 제외하고, timeout/5xx 같은
+  일시 오류는 직전 확인 결과를 잠시 보존한다.
+- 앱은 매 refresh 때 서버의 전체 bounded snapshot을 읽는다. snapshot에 없는
+  대기 항목은 앱이 만료 판정하는 대신 `SERVER_REMOVED`로 표시하고 자동 큐에서
+  제외한다. 서버가 다시 보내면 다시 대기할 수 있다.
+- 무료 판정 parser를 변경할 때는 AssetCatalog와 Booth Signal 양쪽 fixture에
+  일반 무료, 유료 variation, 수정용 무료 variation, 가격 미확인, 링크 없음
+  사례를 함께 추가한다. 공개 projection에는 쿠키, AirDrop token, 직접 URL,
+  로컬 경로가 절대 들어가지 않는다.
+- 서버 projection을 바꾼 뒤에는 실패/무시 항목이 빠지고 최근 정상 무료 항목만
+  남는지 확인한 다음 앱을 배포한다. 앱을 먼저 배포하거나 CI의 외부 BOOTH
+  접속 성공을 필수 게이트로 만들지 않는다.

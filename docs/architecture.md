@@ -23,7 +23,8 @@ after an explicit tap.
 ## MVP data flow
 
 ```text
-BoothAutoAirDrop successful/ignored item observation
+BoothAutoAirDrop archived item
+  -> server price=0 + downloadable-link recheck
   -> deterministic public event projection
   -> read-only HTTPS event feed
   -> Android WorkManager periodic refresh
@@ -56,10 +57,10 @@ Success response:
   ],
   "nextCursor": "opaque-or-null",
   "appUpdate": {
-    "latestVersionCode": 7,
-    "latestVersionName": "1.1.0",
-    "minimumVersionCode": 5,
-    "url": "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.0/booth-signal-1.1.0.apk"
+    "latestVersionCode": 8,
+    "latestVersionName": "1.1.1",
+    "minimumVersionCode": 8,
+    "url": "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.1/booth-signal-1.1.1.apk"
   }
 }
 ```
@@ -86,9 +87,12 @@ Rules:
 - Unknown cursors return `400`; excessive limits are rejected or clamped.
 - The endpoint returns no AirDrop metadata and no per-device state.
 
-For the first release, the feed may be backed by an atomically replaced JSON
-projection file. Retention is bounded (default 30 days / 2,000 events), and
-existing event IDs are merged before replacement.
+The feed is backed by an atomically replaced JSON projection. The server owns
+the bounded active list (default 36 hours / 2,000 events), rechecking each
+candidate against the current BOOTH price and downloadable links. A transient
+recheck error may preserve an already confirmed event; a paid, removed, or
+non-downloadable item is removed. The Android client fetches a complete
+snapshot and does not apply a local signal lifetime.
 
 ## Android behavior
 
@@ -96,20 +100,23 @@ existing event IDs are merged before replacement.
   BOOTH ID settings with privacy defaults.
 - The user may log in through the in-app WebView, enable automatic downloads,
   select Wi-Fi/charging constraints, and choose a local folder. WorkManager
-  resolves every usable direct link from the BOOTH page and hands all of them
+  resolves every usable direct link from the server-approved BOOTH page and hands all of them
   to DownloadManager. Each candidate is persisted in a local manifest;
   completed candidates are skipped on retry and the event is completed only
   when the whole manifest is complete. Candidate-specific filenames prevent
   one file from overwriting another, and the session ZIP contains every
   completed candidate.
+  The server, not the client, decides whether an item is currently free and
+  downloadable. The client does not apply a local price or signal-lifetime
+  rule.
   If the page requires JavaScript to reveal a link, the background job fails
   closed and does not guess or follow a non-BOOTH URL. Direct downloads are
   restricted to `booth.pm` and `downloads.booth.pm`; HTTP redirects are
   disabled during resolution.
 - Manual refresh is always available. Periodic work runs only when enabled and
   uses an unmetered network constraint when Wi-Fi-only is selected.
-- Room stores event metadata and local state: `pending`, `opened`, `skipped`, or
-  `expired`. It has a unique index on `eventId`, plus one local manifest row per
+- Room stores event metadata and local state: `pending`, `opened`, `skipped`,
+  `server_removed`, or legacy `expired`. It has a unique index on `eventId`, plus one local manifest row per
   resolved download candidate. The manifest stores only candidate position,
   completion state, and local URI; authenticated BOOTH URLs are never persisted.
   Schema migrations are tested against legacy, failed/partial, and fresh

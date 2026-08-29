@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
 
 class PrivacyBoundaryTest {
     @Test fun feedRequestHasNoCookieHeaderAndCookieLogsAreRedacted() {
@@ -31,14 +30,13 @@ class PrivacyBoundaryTest {
         assertEquals(RetryStep(0, 600, true), BoothRetryPolicy.afterFailure(2))
     }
 
-    @Test fun signalsExpireAfterThirtySixHours() {
+    @Test fun signalStateDoesNotApplyAClientSideLifetime() {
         val event = BoothEvent(
             eventId = "sha256:" + "a".repeat(64), sourcePageId = "dcinside-post:1",
             boothId = "123", title = "free", productUrl = "https://booth.pm/ko/items/123",
             detectedAt = "2026-08-22T00:00:00+00:00"
         )
-        assertTrue(!event.isSignalExpired(Instant.parse("2026-08-23T11:59:59Z")))
-        assertTrue(event.isSignalExpired(Instant.parse("2026-08-23T12:00:00Z")))
+        assertEquals(LocalState.PENDING, event.state())
     }
 
     @Test fun dateSuffixIsNotMistakenForAFileExtension() {

@@ -15,7 +15,8 @@ fun downloadStatusDetail(context: Context, state: LocalState, settings: AppSetti
     LocalState.FAILED -> "다운로드에 실패했습니다. 상품 상세에서 다시 시도할 수 있습니다."
     LocalState.STOPPED -> "다운로드가 중지되었습니다."
     LocalState.NOT_FREE -> "BOOTH 페이지에서 무료 상품으로 확인되지 않았습니다."
-    LocalState.EXPIRED -> "상품 신호의 유효 시간이 지났습니다."
+    LocalState.SERVER_REMOVED -> "서버의 현재 무료·다운로드 가능 목록에서 제외되었습니다."
+    LocalState.EXPIRED -> "이전 버전에서 만료 처리된 기록입니다. 서버 목록을 다시 확인합니다."
     LocalState.SKIPPED -> "자동 저장에서 건너뛴 상품입니다."
     else -> null
 }

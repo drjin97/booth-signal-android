@@ -11,9 +11,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -67,36 +64,30 @@ class AppRepository(private val context: Context) {
 
     suspend fun refresh(notify: Boolean): Int {
         val current = settings.read()
-        val baseline = settings.needsFeedBaseline() ||
-            (current.cursor != null && db.events().countForSource(BuildConfig.SOURCE_PAGE_ID) == 0)
-        val page = if (baseline) {
-            val baselineEvents = mutableListOf<BoothEvent>()
-            var cursor: String? = null
-            do {
-                val nextPage = client.fetch(cursor)
-                baselineEvents += nextPage.events
-                val next = nextPage.nextCursor
-                if (next == null || next == cursor) {
-                    cursor = next ?: cursor
-                    break
-                }
-                cursor = next
-            } while (nextPage.events.isNotEmpty())
-            // A fresh install needs the baseline to populate the feed. Remove
-            // unfinished rows from an older feed scope, then insert the current
-            // baseline through the same path used by normal refreshes.
-            db.events().deleteUnfinishedEvents()
-            FeedPage(baselineEvents, cursor)
-        } else {
-            client.fetch(current.cursor)
-        }
+        // The server projection is the source of truth. Fetch a complete,
+        // bounded snapshot on every refresh so events removed by the server do
+        // not remain in the local download queue indefinitely.
+        val page = fetchSnapshot()
         val allowed = current.allowedBoothIds
         val incoming = page.events.filter { allowed.isEmpty() || it.boothId in allowed }
         settings.setAppUpdate(page.appUpdate)
+        val existingStates = incoming.mapNotNull { event ->
+            db.events().find(event.eventId)?.let { event.eventId to it.state() }
+        }.toMap()
         val newEvents = incoming.filter { db.events().find(it.eventId) == null }
-        // Public event IDs are immutable.  Ignoring existing rows preserves
-        // the user's local OPENED/SKIPPED/EXPIRED state across later polls.
+        // Public event IDs are immutable. Existing user state is preserved, but
+        // a server-removed event is allowed to re-enter when the server sends it
+        // again later.
         db.events().insertNew(incoming)
+        incoming.filter {
+            existingStates[it.eventId] in setOf(LocalState.SERVER_REMOVED, LocalState.EXPIRED)
+        }.forEach { db.events().setState(it.eventId, LocalState.PENDING.name) }
+        val activeIds = incoming.map { it.eventId }.toSet()
+        db.events().serverManagedEvents(BuildConfig.SOURCE_PAGE_ID).forEach { event ->
+            if (event.eventId !in activeIds) {
+                db.events().setState(event.eventId, LocalState.SERVER_REMOVED.name)
+            }
+        }
         // BOOTH's public page supplies the product-facing title and preview.
         // This request intentionally uses a cookie-less client and is bounded
         // so a large historical feed cannot turn refresh into a scraper.
@@ -120,19 +111,30 @@ class AppRepository(private val context: Context) {
         // Upgrades existing completed downloads after a schema migration: use
         // the new product name and place the newly learned preview beside it.
         if (metadataChanged) StoredDownloadRepair.run(context)
-        if (!baseline && current.autoDownload && BoothSessionStore(context).hasSession()) {
+        if (current.autoDownload && BoothSessionStore(context).hasSession()) {
             (newEvents + db.events().pending())
                 .distinctBy { it.eventId }
                 .forEach { DownloadCoordinator.scheduleIfNeeded(context, it) }
         }
         settings.setCursor(page.nextCursor)
-        val expiry = Instant.now().minus(36, ChronoUnit.HOURS)
-        db.events().pending().forEach { event ->
-            if (runCatching { OffsetDateTime.parse(event.detectedAt).toInstant() }.getOrNull()?.isBefore(expiry) == true) {
-                db.events().setState(event.eventId, LocalState.EXPIRED.name)
-            }
-        }
         if (notify && current.notifications) NotificationHelper(context).notifyNew(newEvents)
         return incoming.size
+    }
+
+    private suspend fun fetchSnapshot(): FeedPage {
+        val events = mutableListOf<BoothEvent>()
+        var after: String? = null
+        var appUpdate: AppUpdateInfo? = null
+        for (pageIndex in 0 until 100) {
+            val page = client.fetch(after)
+            events += page.events
+            if (appUpdate == null) appUpdate = page.appUpdate
+            val next = page.nextCursor
+            if (next == null || next == after || page.events.isEmpty()) {
+                return FeedPage(events, next ?: after, appUpdate)
+            }
+            after = next
+        }
+        throw FeedException("Feed snapshot exceeded the page limit")
     }
 }

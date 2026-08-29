@@ -16,7 +16,7 @@ class BoothDatabaseMigrationTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun v3DatabaseFromFailedV1_0_5UpgradeMigratesToV4() {
+    fun v3DatabaseFromFailedV1_0_5UpgradeMigratesToV5() {
         val name = databaseName("failed-105")
         try {
             createV3Database(name)
@@ -58,7 +58,56 @@ class BoothDatabaseMigrationTest {
     }
 
     @Test
-    fun freshInstallCreatesTheExpectedV4Schema() {
+    fun legacyClientExpiredRowsAreRemovedBeforeTheServerSnapshot() {
+        val name = databaseName("legacy-expired")
+        try {
+            createRawDatabase(name, 4) {
+                createEventsTable(this)
+                createDownloadFilesTable(this)
+                execSQL(
+                    "INSERT INTO events " +
+                        "(eventId, sourcePageId, boothId, title, productUrl, detectedAt, localState) " +
+                        "VALUES ('old-expired', 'legacy-page', '123', 'Old item', " +
+                        "'https://booth.pm/ko/items/123', '2026-08-20T00:00:00+09:00', 'EXPIRED')"
+                )
+                execSQL(
+                    "INSERT INTO download_files (eventId, candidateIndex, state) " +
+                        "VALUES ('old-expired', 0, 'FAILED')"
+                )
+                execSQL(
+                    "INSERT INTO events " +
+                        "(eventId, sourcePageId, boothId, title, productUrl, detectedAt, localState) " +
+                        "VALUES ('old-not-free', 'legacy-page', '456', 'Old item', " +
+                        "'https://booth.pm/ko/items/456', '2026-08-20T00:00:00+09:00', 'NOT_FREE')"
+                )
+            }
+            withOpenDatabase(name) { database ->
+                database.openHelper.writableDatabase.query(
+                    "SELECT COUNT(*) FROM events WHERE localState = 'EXPIRED'"
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+                database.openHelper.writableDatabase.query(
+                    "SELECT localState FROM events WHERE eventId = 'old-not-free'"
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(LocalState.SERVER_REMOVED.name, cursor.getString(0))
+                }
+                database.openHelper.writableDatabase.query(
+                    "SELECT COUNT(*) FROM download_files WHERE eventId = 'old-expired'"
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun freshInstallCreatesTheExpectedV5Schema() {
         val name = databaseName("fresh")
         try {
             withOpenDatabase(name) { database -> assertNoUnexpectedDownloadFileIndex(database) }
@@ -72,7 +121,8 @@ class BoothDatabaseMigrationTest {
             .addMigrations(
                 BoothDatabase.MIGRATION_1_2,
                 BoothDatabase.MIGRATION_2_3,
-                BoothDatabase.MIGRATION_3_4
+                BoothDatabase.MIGRATION_3_4,
+                BoothDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()

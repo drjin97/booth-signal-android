@@ -3,11 +3,14 @@ package com.drjin.boothsignal
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import java.time.Duration
-import java.time.Instant
-import java.time.OffsetDateTime
 
-enum class LocalState { PENDING, OPENED, DOWNLOADING, RETRY_WAIT, COMPLETED, FAILED, STOPPED, NOT_FREE, SKIPPED, EXPIRED }
+enum class LocalState {
+    PENDING, OPENED, DOWNLOADING, RETRY_WAIT, COMPLETED, FAILED, STOPPED, NOT_FREE, SKIPPED,
+    /** Set only when a full server snapshot no longer contains the event. */
+    SERVER_REMOVED,
+    /** Legacy state from clients that incorrectly expired events locally. */
+    EXPIRED
+}
 
 @Entity(tableName = "events", indices = [Index(value = ["eventId"], unique = true)])
 data class BoothEvent(
@@ -33,9 +36,3 @@ fun BoothEvent.productName(): String = (displayTitle ?: title)
     .removeSuffix(" - BOOTH")
     .trim()
     .ifBlank { "BOOTH $boothId" }
-
-private val SIGNAL_LIFETIME: Duration = Duration.ofHours(36)
-
-fun BoothEvent.isSignalExpired(now: Instant = Instant.now()): Boolean =
-    runCatching { OffsetDateTime.parse(detectedAt).toInstant().plus(SIGNAL_LIFETIME) <= now }
-        .getOrDefault(true)
