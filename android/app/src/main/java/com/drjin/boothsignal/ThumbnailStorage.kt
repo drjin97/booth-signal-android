@@ -55,9 +55,19 @@ object ThumbnailStorage {
                 val name = base + extension
                 val tree = SafStorage.selectedTree(context)
                 if (tree != null) {
-                    SafStorage.copyToTree(context, tree, Uri.fromFile(temporary), mimeType, name).getOrNull()
+                    val productDirectory = SafStorage.findOrCreateDirectory(
+                        context, tree, SafStorage.productDirectoryName(event)
+                    )
+                    SafStorage.findChild(context, productDirectory, name)
+                        ?: SafStorage.copyToTree(
+                            context, productDirectory, Uri.fromFile(temporary), mimeType, name
+                        ).getOrNull()
                 } else {
-                    val destination = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name)
+                    val directory = File(
+                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                        SafStorage.productDirectoryName(event)
+                    ).apply { mkdirs() }
+                    val destination = File(directory, name)
                     temporary.copyTo(destination, overwrite = true)
                     Uri.fromFile(destination)
                 }

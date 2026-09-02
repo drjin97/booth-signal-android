@@ -31,4 +31,19 @@ class SafStorageDeviceTest {
             source.delete()
         }
     }
+
+    @Test fun selectedFolderReusesProductSubdirectory() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tree = SafStorage.selectedTree(context)
+        assumeTrue("Select a persistent save folder before running this device smoke test", tree != null)
+        val selectedTree = requireNotNull(tree)
+        val folderName = "booth-saf-folder-${System.currentTimeMillis()}"
+        val first = SafStorage.findOrCreateDirectory(context, selectedTree, folderName)
+        val second = SafStorage.findOrCreateDirectory(context, selectedTree, folderName)
+        try {
+            assertEquals(first, second)
+        } finally {
+            DocumentsContract.deleteDocument(context.contentResolver, first)
+        }
+    }
 }

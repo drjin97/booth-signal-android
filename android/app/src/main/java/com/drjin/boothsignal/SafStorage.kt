@@ -16,7 +16,7 @@ object SafStorage {
 
     fun createDocument(context: Context, tree: Uri, mimeType: String, displayName: String): Uri {
         val parent = DocumentsContract.buildDocumentUriUsingTree(
-            tree, DocumentsContract.getTreeDocumentId(tree)
+            tree, documentId(tree)
         )
         return requireNotNull(
             DocumentsContract.createDocument(
@@ -27,6 +27,54 @@ object SafStorage {
             )
         ) { "Could not create a document in the selected folder" }
     }
+
+    fun productDirectoryName(event: BoothEvent): String =
+        safeFileName("${event.productName()}-${event.boothId}")
+
+    fun findChild(context: Context, parent: Uri, displayName: String): Uri? = runCatching {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, documentId(parent))
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        context.contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameColumn) == displayName) {
+                    return@runCatching DocumentsContract.buildDocumentUriUsingTree(
+                        parent, cursor.getString(idColumn)
+                    )
+                }
+            }
+            null
+        }
+    }.getOrNull()
+
+    @Synchronized
+    fun findOrCreateDirectory(context: Context, parent: Uri, displayName: String): Uri {
+        val safeName = safeFileName(displayName)
+        findChild(context, parent, safeName)?.let { existing ->
+            val mime = context.contentResolver.getType(existing)
+            require(mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                "A file already uses the product folder name"
+            }
+            return existing
+        }
+        val parentDocument = DocumentsContract.buildDocumentUriUsingTree(parent, documentId(parent))
+        return requireNotNull(
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocument,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                safeName
+            )
+        ) { "Could not create the product folder" }
+    }
+
+    private fun documentId(uri: Uri): String =
+        runCatching { DocumentsContract.getDocumentId(uri) }
+            .getOrElse { DocumentsContract.getTreeDocumentId(uri) }
 
     fun copyToTree(
         context: Context,

@@ -53,4 +53,12 @@ class PrivacyBoundaryTest {
         )
         assertEquals("무료 여우 네온 - 상점 이름", event.productName())
     }
+
+    @Test fun productDirectoryCombinesSafeProductNameAndBoothId() {
+        val event = BoothEvent(
+            eventId = "folder", boothId = "8751909", title = "상품 / 이름 - BOOTH",
+            productUrl = "https://booth.pm/ko/items/8751909", detectedAt = "2026-09-02T00:00:00+09:00"
+        )
+        assertEquals("상품 _ 이름-8751909", SafStorage.productDirectoryName(event))
+    }
 }

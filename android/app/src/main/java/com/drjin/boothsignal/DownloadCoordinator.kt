@@ -23,6 +23,8 @@ import okhttp3.Request
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -407,6 +409,7 @@ class DownloadCompletionReceiver : BroadcastReceiver() {
 
 object DownloadCompletionProcessor {
     private val processingIds = ConcurrentHashMap.newKeySet<Long>()
+    private val thumbnailLocks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun process(context: Context, id: Long) {
         if (!processingIds.add(id)) return
@@ -449,8 +452,11 @@ object DownloadCompletionProcessor {
                 val fileDao = db.downloadFiles()
                 val actualMime = SafStorage.detectMime(context, Uri.parse(localUri), mediaType)
                 val finalUri = SafStorage.selectedTree(context)?.let { tree ->
+                    val productDirectory = SafStorage.findOrCreateDirectory(
+                        context, tree, SafStorage.productDirectoryName(event)
+                    )
                     SafStorage.copyToTree(
-                        context, tree, Uri.parse(localUri), actualMime,
+                        context, productDirectory, Uri.parse(localUri), actualMime,
                         SafStorage.fileName(
                             "${event.productName()}-${event.boothId}-${(ticket.candidateIndex + 1).toString().padStart(2, '0')}",
                             actualMime
@@ -486,8 +492,7 @@ object DownloadCompletionProcessor {
                     )) {
                     db.events().setState(eventId, LocalState.DOWNLOADING.name)
                 }
-                runCatching { ThumbnailStorage.save(context, event) }
-                    .getOrNull()?.let { db.events().setThumbnailUri(eventId, it.toString()) }
+                if (allComplete) saveThumbnailOnce(context, db, eventId)
                 registry.remove(id)
                 if (finalUri.toString() != localUri) manager.remove(id)
                 if (allComplete) runCatching { SessionZipCoordinator.rebuild(context, event.sourcePageId) }
@@ -508,6 +513,17 @@ object DownloadCompletionProcessor {
                 else LocalState.FAILED
                 db.events().setState(eventId, nextState.name)
                 registry.remove(id)
+            }
+        }
+    }
+
+    private suspend fun saveThumbnailOnce(context: Context, db: BoothDatabase, eventId: String) {
+        val lock = thumbnailLocks.computeIfAbsent(eventId) { Mutex() }
+        lock.withLock {
+            val latest = db.events().find(eventId) ?: return@withLock
+            if (latest.thumbnailUri.isNullOrBlank()) {
+                runCatching { ThumbnailStorage.save(context, latest) }
+                    .getOrNull()?.let { db.events().setThumbnailUri(eventId, it.toString()) }
             }
         }
     }
