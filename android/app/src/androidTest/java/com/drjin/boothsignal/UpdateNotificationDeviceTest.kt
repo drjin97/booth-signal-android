@@ -2,6 +2,8 @@ package com.drjin.boothsignal
 
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,15 +16,22 @@ import org.junit.Test
 
 class UpdateNotificationDeviceTest {
     @Test fun updateAppearsInNotificationShadeOncePerVersion() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        // The runner can stop the process before an asynchronous restore reaches
+        // disk. Never write a simulated version to the user's notification history.
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                app.getSharedPreferences("update-notification-test-$name", mode)
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         assumeTrue("Requires notification permission on the test emulator", manager.areNotificationsEnabled())
         val settings = SettingsStore(context)
-        val previous = settings.read().notifications
         val notices = context.getSharedPreferences("status-notifications", Context.MODE_PRIVATE)
-        val last = notices.getInt("lastVersion", 0)
+        notices.edit().clear().apply()
         val update = AppUpdateInfo(
-            maxOf(last, BuildConfig.VERSION_CODE) + 1, "test", BuildConfig.VERSION_CODE,
+            BuildConfig.VERSION_CODE + 1, "test", BuildConfig.VERSION_CODE,
             "https://github.com/drjin97/booth-signal-android/releases"
         )
         val helper = NotificationHelper(context)
@@ -41,8 +50,8 @@ class UpdateNotificationDeviceTest {
         } finally {
             device.pressBack()
             manager.cancel(-1)
-            settings.setNotifications(previous)
-            notices.edit().putInt("lastVersion", last).apply()
+            notices.edit().clear().commit()
+            context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
 }
