@@ -11,6 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -58,11 +60,15 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 }
 
 class AppRepository(private val context: Context) {
+    companion object {
+        private val refreshLock = Mutex()
+    }
+
     private val db = BoothDatabase.get(context)
     private val settings = SettingsStore(context)
     private val client = BoothFeedClient()
 
-    suspend fun refresh(notify: Boolean): Int {
+    suspend fun refresh(notify: Boolean): Int = refreshLock.withLock {
         val current = settings.read()
         // The server projection is the source of truth. Fetch a complete,
         // bounded snapshot on every refresh so events removed by the server do
@@ -71,6 +77,8 @@ class AppRepository(private val context: Context) {
         val allowed = current.allowedBoothIds
         val incoming = page.events.filter { allowed.isEmpty() || it.boothId in allowed }
         settings.setAppUpdate(page.appUpdate)
+        settings.setDownloadHosts(page.downloadHosts)
+        NotificationHelper(context).notifyUpdate(page.appUpdate)
         val existingStates = incoming.mapNotNull { event ->
             db.events().find(event.eventId)?.let { event.eventId to it.state() }
         }.toMap()
@@ -112,26 +120,33 @@ class AppRepository(private val context: Context) {
         // the new product name and place the newly learned preview beside it.
         if (metadataChanged) StoredDownloadRepair.run(context)
         if (current.autoDownload && BoothSessionStore(context).hasSession()) {
-            (newEvents + db.events().pending())
-                .distinctBy { it.eventId }
+            val failures = DownloadFailures(context)
+            incoming.filter { existingStates[it.eventId] == LocalState.FAILED }.forEach { event ->
+                if (shouldRecover(failures.read(event.eventId), page.downloadHosts)) {
+                    db.events().retryUnresolved(event.eventId)
+                }
+            }
+            db.events().pending().filter { it.eventId in activeIds }
                 .forEach { DownloadCoordinator.scheduleIfNeeded(context, it) }
         }
         settings.setCursor(page.nextCursor)
         if (notify && current.notifications) NotificationHelper(context).notifyNew(newEvents)
-        return incoming.size
+        incoming.size
     }
 
     private suspend fun fetchSnapshot(): FeedPage {
         val events = mutableListOf<BoothEvent>()
         var after: String? = null
         var appUpdate: AppUpdateInfo? = null
+        var downloadHosts: Set<String> = emptySet()
         for (pageIndex in 0 until 100) {
             val page = client.fetch(after)
             events += page.events
             if (appUpdate == null) appUpdate = page.appUpdate
+            if (pageIndex == 0) downloadHosts = page.downloadHosts
             val next = page.nextCursor
             if (next == null || next == after || page.events.isEmpty()) {
-                return FeedPage(events, next ?: after, appUpdate)
+                return FeedPage(events, next ?: after, appUpdate, downloadHosts)
             }
             after = next
         }

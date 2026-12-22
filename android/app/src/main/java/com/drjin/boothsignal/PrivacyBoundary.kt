@@ -3,7 +3,9 @@ package com.drjin.boothsignal
 /** Keeps session headers scoped to BOOTH downloads and out of feed requests. */
 object BoothNetworkPolicy {
     fun cookieForDownload(url: String, cookie: String): String? =
-        cookie.takeIf { it.isNotBlank() && BoothUrlValidator.isAllowedDownload(url) }
+        cookie.takeIf {
+            it.isNotBlank() && BoothUrlValidator.httpsHost(url) in setOf("booth.pm", "downloads.booth.pm")
+        }
 
     fun feedHeaders(): Map<String, String> = emptyMap()
     fun redactCookie(cookie: String?): String = if (cookie.isNullOrBlank()) "<none>" else "[REDACTED]"

@@ -21,7 +21,8 @@ data class AppUpdateInfo(
 data class FeedPage(
     val events: List<BoothEvent>,
     val nextCursor: String?,
-    val appUpdate: AppUpdateInfo? = null
+    val appUpdate: AppUpdateInfo? = null,
+    val downloadHosts: Set<String> = emptySet()
 )
 
 data class BoothPageMetadata(val title: String?, val thumbnailUrl: String?)
@@ -55,7 +56,14 @@ class BoothFeedClient(
                 }
             }
             val cursor = if (root.isNull("nextCursor")) null else root.optString("nextCursor").takeIf { it.isNotBlank() }
-            FeedPage(events, cursor, parseAppUpdate(root.optJSONObject("appUpdate")))
+            val hosts = root.optJSONArray("downloadHosts")
+            val extraHosts = buildSet {
+                if (hosts != null) for (index in 0 until minOf(32, hosts.length())) {
+                    val host = hosts.optString(index).trim().lowercase()
+                    if (BoothUrlValidator.isBoothSubdomain(host)) add(host)
+                }
+            }
+            FeedPage(events, cursor, parseAppUpdate(root.optJSONObject("appUpdate")), extraHosts)
         }
     }
 

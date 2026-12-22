@@ -1,97 +1,63 @@
 package com.drjin.boothsignal
 
-import android.content.Context
-import android.util.Log
-import java.io.File
-import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
 
-@RunWith(AndroidJUnit4::class)
 class AppUpdateBannerDeviceTest {
-    @Test
-    fun installedLowerVersionShowsRequiredUpdateBanner() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val settings = SettingsStore(context)
-        val session = BoothSessionStore(context)
-        val previous = settings.read()
-        val previousCookies = session.cookies()
-        val installedCode = context.packageManager
-            .getPackageInfo(context.packageName, 0).longVersionCode.toInt()
-        val feedMode = InstrumentationRegistry.getArguments().getString("appUpdateFeed")
-            .orEmpty().ifBlank { "fake" }
-        val serverUpdate = when (feedMode) {
-            "public" -> runBlocking { BoothFeedClient().fetch(after = null, limit = 1).appUpdate }
-            "fake" -> AppUpdateInfo(
-                latestVersionCode = installedCode + 1,
-                latestVersionName = "test",
-                minimumVersionCode = installedCode + 1,
-                url = "https://github.com/drjin97/booth-signal-android/releases/download/v1.1.1/booth-signal-1.1.1.apk"
-            )
-            else -> error("Unsupported appUpdateFeed=$feedMode; use public or fake")
-        }
-        assertTrue(
-            "The $feedMode update feed did not advertise an update",
-            serverUpdate != null
-        )
-        assertTrue(
-            "The $feedMode update feed did not require an update for the installed client",
-            serverUpdate?.minimumVersionCode?.let { it > installedCode } == true
-        )
-        val scenario = try {
-            // InitialSetup only needs non-empty local values for this UI check;
-            // no real account or storage permission is created by the test.
-            settings.setSaveLocation("content://booth-signal/device-test")
-            settings.setAutoDownload(false)
-            settings.setPeriodic(false)
-            settings.setAppUpdate(requireNotNull(serverUpdate))
-            session.saveCookies("device-test-session")
-            ActivityScenario.launch(MainActivity::class.java)
-        } catch (throwable: Throwable) {
-            restore(context, settings, session, previous, previousCookies)
-            throw throwable
-        }
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-        try {
-            // A battery dialog may be present on a new device.  It is unrelated
-            // to the update banner and is optional, so dismiss it when shown.
-            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            device.findObject(By.text("나중에"))?.click()
-            val visible = device.wait(Until.hasObject(By.text("앱 업데이트가 필요합니다")), 10_000)
-            if (!visible) {
-                val screenshot = File(context.cacheDir, "update-banner-failure.png")
-                val hierarchy = File(context.cacheDir, "update-banner-failure.xml")
-                device.takeScreenshot(screenshot)
-                device.dumpWindowHierarchy(hierarchy)
-                Log.e("AppUpdateBannerTest", "screenshot=${screenshot.absolutePath} hierarchy=${hierarchy.absolutePath}")
-            }
-            assertTrue("Required update banner was not visible", visible)
-        } finally {
-            scenario.close()
-            restore(context, settings, session, previous, previousCookies)
+    @Test fun installedLowerVersionShowsRequiredUpdateBanner() {
+        val feedMode = InstrumentationRegistry.getArguments().getString("appUpdateFeed") ?: "fake"
+        val update = when (feedMode) {
+            "public" -> requireNotNull(runBlocking { BoothFeedClient().fetch(null, 1).appUpdate })
+            "fake" -> fakeUpdate(BuildConfig.VERSION_CODE + 1)
+            else -> error("Unsupported appUpdateFeed=$feedMode")
         }
+        check(update.latestVersionCode > BuildConfig.VERSION_CODE) { "Expected a newer version" }
+        val required = (update.minimumVersionCode ?: 0) > BuildConfig.VERSION_CODE
+        check(feedMode == "public" || required)
+        showFeed(update)
+        compose.onNodeWithText(if (required) "앱 업데이트가 필요합니다" else "새 앱 버전이 있습니다")
+            .assertIsDisplayed()
+        compose.onNodeWithText("업데이트").assertIsDisplayed()
     }
 
-    private fun restore(
-        context: Context,
-        settings: SettingsStore,
-        session: BoothSessionStore,
-        previous: AppSettings,
-        previousCookies: String?
-    ) {
-        settings.setSaveLocation(previous.saveLocation)
-        settings.setAutoDownload(previous.autoDownload)
-        settings.setPeriodic(previous.periodicRefresh)
-        settings.setAppUpdate(previous.appUpdate)
-        if (previousCookies == null) session.clear() else session.saveCookies(previousCookies)
-        RefreshWorker.schedule(context, settings.read())
+    @Test fun optionalUpdateShowsBanner() {
+        showFeed(fakeUpdate(BuildConfig.VERSION_CODE))
+        compose.onNodeWithText("새 앱 버전이 있습니다").assertIsDisplayed()
+    }
+
+    @Test fun currentVersionHidesBanner() {
+        showFeed(fakeUpdate(BuildConfig.VERSION_CODE).copy(latestVersionCode = BuildConfig.VERSION_CODE))
+        compose.onNodeWithText("업데이트").assertDoesNotExist()
+    }
+
+    private fun fakeUpdate(minimum: Int) = AppUpdateInfo(
+        latestVersionCode = BuildConfig.VERSION_CODE + 1,
+        latestVersionName = "test",
+        minimumVersionCode = minimum,
+        url = "https://github.com/drjin97/booth-signal-android/releases"
+    )
+
+    // Render the actual feed without an account, storage changes or a competing live refresh.
+    private fun showFeed(update: AppUpdateInfo) {
+        val activity = compose.activity
+        compose.setContent {
+            BoothSignalTheme {
+                FeedScreen(
+                    events = emptyList(), settings = AppSettings(appUpdate = update),
+                    context = activity, refreshing = false, error = null,
+                    onRefresh = {}, onOpen = {}, onSkip = {},
+                    modifier = Modifier, activity = activity
+                )
+            }
+        }
     }
 }

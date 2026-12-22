@@ -47,6 +47,8 @@ class SettingsStore(context: Context) {
     fun setAutoDownload(value: Boolean) = prefs.edit().putBoolean("autoDownload", value).apply()
     fun setDownloadWifiOnly(value: Boolean) = prefs.edit().putBoolean("downloadWifiOnly", value).apply()
     fun setChargingOnly(value: Boolean) = prefs.edit().putBoolean("chargingOnly", value).apply()
+    fun downloadHosts(): Set<String> = prefs.getStringSet("downloadHosts", emptySet()).orEmpty()
+    fun setDownloadHosts(hosts: Set<String>) = prefs.edit().putStringSet("downloadHosts", hosts).apply()
     fun setSaveLocation(value: String?) = prefs.edit().apply { if (value == null) remove("saveLocation") else putString("saveLocation", value) }.apply()
 
     fun setAppUpdate(value: AppUpdateInfo?) = prefs.edit().apply {

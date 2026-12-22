@@ -39,6 +39,20 @@ If the new APK or update notice is bad, restore the previous four environment
 values (or the timestamped drop-in backup), then run `daemon-reload` and restart
 the service again. Do not delete the new GitHub Release while investigating.
 
+### File host changes since 1.1.3
+
+The dashboard returns `downloadHosts` independently of `appUpdate`. Add exact
+BOOTH file hostnames to `BOOTH_SIGNAL_DOWNLOAD_HOSTS` in the same drop-in
+(comma separated, up to 32). Reload systemd, restart the service and verify
+both feeds. The client also recognizes `sN.booth.pm` and `cdn-sN.booth.pm`.
+Only failures matching a newly allowed host in the active feed are retried.
+For an upgrade from older clients, unresolved failures with no recorded
+reason and no file manifest also qualify for one attempt.
+
+Check an older installed client before replacing it. Version 1.1.2 displays
+an in-app banner on refresh. From 1.1.3, clients with notifications enabled
+also post one Android update notification per newer version on sync.
+
 ## Database migration gate
 
 - Every released Room schema version needs a forward migration in the app. Do

@@ -66,62 +66,76 @@ object BoothDownloadLinkResolver {
     fun resolve(productUrl: String, cookie: String): String = resolveAll(productUrl, cookie).first()
 
     /** Resolves every usable candidate on the product page. One stale link must not hide others. */
-    fun resolveAll(productUrl: String, cookie: String): List<String> {
+    fun resolveAll(productUrl: String, cookie: String, hosts: Set<String> = emptySet()): List<String> {
         require(BoothUrlValidator.isAllowed(productUrl)) { "Invalid BOOTH product URL" }
         val request = Request.Builder().url(productUrl).header("Cookie", cookie).get().build()
         client.newCall(request).execute().use { response ->
             if (response.isRedirect) throw BoothAuthenticationException("BOOTH login expired")
             classifyHttp(response.code, "BOOTH page")
             val html = response.body?.string().orEmpty()
-            val downloadCandidates = candidates(productUrl, html)
+            val downloadCandidates = candidates(productUrl, html, hosts)
             if (downloadCandidates.isEmpty()) throw BoothLinkGoneException("BOOTH download link is no longer present")
             val failures = mutableListOf<Throwable>()
             val usable = downloadCandidates.mapNotNull { candidate ->
-                runCatching { resolveCandidate(candidate, cookie) }
+                runCatching { resolveCandidate(candidate, cookie, hosts) }
                     .onFailure { failures += it }
                     .getOrNull()
             }.distinct()
+            // A blocked shard could shift every later file's manifest index.
+            failures.filterIsInstance<BoothDownloadHostException>().firstOrNull()?.let { throw it }
             if (usable.isNotEmpty()) return usable
             throw failures.firstOrNull() ?: BoothLinkGoneException("BOOTH download link is no longer usable")
         }
     }
 
-    private fun resolveCandidate(candidate: String, cookie: String): String {
-                // Reject a direct-link redirect before handing the URL to
-                // DownloadManager. It prevents the authenticated cookie from
-                // being intentionally sent to a cross-host Location header.
-                val probe = Request.Builder().url(candidate).header("Cookie", cookie).get().build()
-                client.newCall(probe).execute().use { direct ->
-                    classifyHttp(direct.code, "BOOTH download")
-                    if (direct.isRedirect) {
-                        val location = direct.header("Location")
-                            ?: throw BoothAuthenticationException("BOOTH download redirected without a target")
-                        val redirected = runCatching { URI(candidate).resolve(location).toString() }
-                            .getOrNull()?.takeIf(BoothUrlValidator::isAllowedDownload)
-                        if (redirected != null) {
-                            val finalProbe = Request.Builder().url(redirected).get().build()
-                            client.newCall(finalProbe).execute().use { final ->
-                                classifyHttp(final.code, "BOOTH file")
-                                if (isBinaryDownload(final)) return redirected
-                            }
-                        } else throw BoothAuthenticationException("BOOTH login is required again")
-                    } else if (isBinaryDownload(direct)) {
-                        return candidate
-                    }
+    private fun resolveCandidate(candidate: String, cookie: String, hosts: Set<String>): String {
+        var url = candidate
+        repeat(5) { hop ->
+            val request = Request.Builder().url(url)
+            if (hop == 0) {
+                BoothNetworkPolicy.cookieForDownload(url, cookie)?.let { request.header("Cookie", it) }
+            }
+            client.newCall(request.get().build()).execute().use { response ->
+                classifyHttp(response.code, if (hop == 0) "BOOTH download" else "BOOTH file")
+                if (!response.isRedirect) {
+                    if (isBinaryDownload(response)) return url
+                    throw BoothLinkGoneException("BOOTH did not return a file")
                 }
-        // BOOTH can require JavaScript or a newer login flow to reveal a link.
-        // A background worker cannot safely drive a WebView, so no guessed URL is used.
-        throw BoothLinkGoneException("BOOTH download link is no longer usable")
+                val location = response.header("Location")
+                    ?: throw BoothLinkGoneException("Missing redirect target")
+                url = redirectTarget(url, location, hosts)
+            }
+        }
+        throw BoothLinkGoneException("Too many BOOTH redirects")
     }
 
-    internal fun candidates(productUrl: String, html: String): List<String> =
-        (dataDownloadUrl.findAll(html) + downloadableHref.findAll(html))
+    internal fun redirectTarget(base: String, location: String, hosts: Set<String>): String {
+        val target = runCatching { URI(base).resolve(location) }.getOrNull()
+            ?: throw BoothDownloadHostException(null)
+        val host = BoothUrlValidator.httpsHost(target.toString())
+        if ((host == "booth.pm" || host == "accounts.booth.pm") &&
+            target.path.orEmpty().endsWith("/users/sign_in")
+        ) throw BoothAuthenticationException("BOOTH login is required again")
+        if (host == null || !BoothUrlValidator.isDownloadHost(host, hosts)) {
+            throw BoothDownloadHostException(host)
+        }
+        return target.toString()
+    }
+
+    internal fun candidates(productUrl: String, html: String, hosts: Set<String> = emptySet()): List<String> {
+        val links = (dataDownloadUrl.findAll(html) + downloadableHref.findAll(html))
             .mapNotNull { match ->
                 runCatching { URI(productUrl).resolve(match.groupValues[1]).toString() }.getOrNull()
             }
-            .filter(BoothUrlValidator::isAllowedDownload)
-            .distinct()
-            .toList()
+            .distinct().toList()
+        val allowed = links.filter { BoothUrlValidator.isAllowedDownload(it, hosts) }
+        if (allowed.size != links.size) {
+            val unknown = (links - allowed.toSet()).mapNotNull(BoothUrlValidator::httpsHost)
+                .firstOrNull(BoothUrlValidator::isBoothSubdomain)
+            if (unknown != null || allowed.isEmpty()) throw BoothDownloadHostException(unknown)
+        }
+        return allowed
+    }
 
     private fun isBinaryDownload(response: okhttp3.Response): Boolean {
         if (!response.isSuccessful) return false
@@ -288,7 +302,8 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val session = BoothSessionStore(applicationContext).cookies()
             ?: return pendingForMissingSession(db, id)
         return runCatching {
-            val links = BoothDownloadLinkResolver.resolveAll(event.productUrl, session)
+            val hosts = SettingsStore(applicationContext).downloadHosts()
+            val links = BoothDownloadLinkResolver.resolveAll(event.productUrl, session, hosts)
             val latest = db.events().find(id) ?: return Result.success()
             if (latest.state() in setOf(LocalState.STOPPED, LocalState.SERVER_REMOVED, LocalState.EXPIRED)) {
                 return Result.success()
@@ -310,7 +325,7 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                     it.state == DownloadFileState.FAILED.name
             }
                 .forEach { file ->
-                    enqueue(links[file.candidateIndex], session, event, file.candidateIndex, attempt, runId)
+                    enqueue(links[file.candidateIndex], session, event, file.candidateIndex, attempt, runId, hosts)
                     fileDao.setState(id, file.candidateIndex, DownloadFileState.DOWNLOADING.name)
                 }
             Result.success()
@@ -319,26 +334,14 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 db.events().setState(id, LocalState.PENDING.name)
             } else when (failure) {
                 is CancellationException -> throw failure
-                // A direct BOOTH URL can disappear independently of the
-                // server-owned signal lifetime. Keep this as a download error;
-                // only a server snapshot can remove a signal from the queue.
-                is BoothLinkGoneException -> db.events().setState(id, LocalState.FAILED.name)
-                is BoothAuthenticationException -> if (BoothSessionStore(applicationContext).hasSession()) {
-                    db.events().setState(id, LocalState.FAILED.name)
-                } else db.events().setState(id, LocalState.PENDING.name)
                 is IOException -> {
                     db.events().setState(id, LocalState.RETRY_WAIT.name)
                     DownloadCoordinator.scheduleAfterTransientFailure(applicationContext, event, attempt, runId)
                 }
-                else -> db.events().setState(id, LocalState.FAILED.name)
+                else -> DownloadFailures(applicationContext).record(id, DownloadFailure.from(failure))
             }
             Result.success()
         }
-    }
-
-    private suspend fun fail(db: BoothDatabase, id: String, message: String): Result {
-        db.events().setState(id, LocalState.FAILED.name)
-        return Result.failure(Data.Builder().putString("reason", message).build())
     }
 
     private suspend fun pendingForMissingSession(db: BoothDatabase, id: String): Result {
@@ -346,8 +349,11 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         return Result.success()
     }
 
-    private suspend fun enqueue(link: String, cookie: String, event: BoothEvent, candidateIndex: Int, attempt: Int, runId: Long) {
-        require(BoothUrlValidator.isAllowedDownload(link))
+    private fun enqueue(
+        link: String, cookie: String, event: BoothEvent, candidateIndex: Int,
+        attempt: Int, runId: Long, hosts: Set<String>
+    ) {
+        require(BoothUrlValidator.isAllowedDownload(link, hosts))
         val dm = applicationContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val request = DownloadManager.Request(Uri.parse(link)).apply {
             setTitle(event.productName())
@@ -356,7 +362,7 @@ class BoothDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             if (Uri.parse(link).host.equals("booth.pm", true)) addRequestHeader("Cookie", cookie)
             setDestinationInExternalFilesDir(
                 applicationContext, Environment.DIRECTORY_DOWNLOADS,
-                "${safeName(event.title)}-$runId-$attempt-$candidateIndex.part"
+                "${safeName(event.title)}-${event.boothId}-$runId-$attempt-$candidateIndex.part"
             )
         }
         DownloadRegistry(applicationContext).put(dm.enqueue(request), DownloadTicket(event.eventId, attempt, runId, candidateIndex))
@@ -452,16 +458,18 @@ object DownloadCompletionProcessor {
                 val fileDao = db.downloadFiles()
                 val actualMime = SafStorage.detectMime(context, Uri.parse(localUri), mediaType)
                 val finalUri = SafStorage.selectedTree(context)?.let { tree ->
-                    val productDirectory = SafStorage.findOrCreateDirectory(
-                        context, tree, SafStorage.productDirectoryName(event)
-                    )
-                    SafStorage.copyToTree(
-                        context, productDirectory, Uri.parse(localUri), actualMime,
-                        SafStorage.fileName(
-                            "${event.productName()}-${event.boothId}-${(ticket.candidateIndex + 1).toString().padStart(2, '0')}",
-                            actualMime
+                    runCatching {
+                        val productDirectory = SafStorage.findOrCreateDirectory(
+                            context, tree, SafStorage.productDirectoryName(event)
                         )
-                    ).getOrElse {
+                        SafStorage.copyToTree(
+                            context, productDirectory, Uri.parse(localUri), actualMime,
+                            SafStorage.fileName(
+                                "${event.productName()}-${event.boothId}-${(ticket.candidateIndex + 1).toString().padStart(2, '0')}",
+                                actualMime
+                            )
+                        ).getOrThrow()
+                    }.getOrElse {
                         // The DownloadManager transfer succeeded, but the
                         // user-selected destination may be unavailable. Leave
                         // this candidate retryable instead of marooning it in
@@ -469,7 +477,7 @@ object DownloadCompletionProcessor {
                         fileDao.setState(
                             eventId, ticket.candidateIndex, DownloadFileState.PENDING.name
                         )
-                        db.events().setState(eventId, LocalState.FAILED.name)
+                        DownloadFailures(context).record(eventId, FailureReason.STORAGE)
                         registry.remove(id)
                         runCatching { manager.remove(id) }
                         return
@@ -509,9 +517,11 @@ object DownloadCompletionProcessor {
                 // DownloadManager's 404/410 describes this signed file request,
                 // not the server's signal validity. The next server snapshot
                 // decides whether the event remains eligible.
-                val nextState = if (!BoothSessionStore(context).hasSession()) LocalState.PENDING
-                else LocalState.FAILED
-                db.events().setState(eventId, nextState.name)
+                if (!BoothSessionStore(context).hasSession()) {
+                    db.events().setState(eventId, LocalState.PENDING.name)
+                } else {
+                    DownloadFailures(context).record(eventId, FailureReason.TRANSFER)
+                }
                 registry.remove(id)
             }
         }
@@ -541,7 +551,14 @@ object DownloadCompletionProcessor {
 
 /** Builds a private, local ZIP from completed downloads belonging to one feed page. */
 object SessionZipCoordinator {
-    suspend fun rebuild(context: Context, sourcePageId: String) {
+    // Downloads from the same post share a temporary archive and destination.
+    private val lock = Mutex()
+
+    suspend fun rebuild(context: Context, sourcePageId: String) = lock.withLock {
+        rebuildLocked(context, sourcePageId)
+    }
+
+    private suspend fun rebuildLocked(context: Context, sourcePageId: String) {
         if (sourcePageId.isBlank()) return
         val db = BoothDatabase.get(context)
         val items = db.events().completedBySource(sourcePageId)

@@ -7,7 +7,8 @@ import android.provider.DocumentsContract
 /** Repairs legacy SAF names that mistook date suffixes such as `8.24` for file extensions. */
 object StoredDownloadRepair {
     suspend fun run(context: Context) {
-        val dao = BoothDatabase.get(context).events()
+        val db = BoothDatabase.get(context)
+        val dao = db.events()
         val changedSources = mutableSetOf<String>()
         dao.completed().forEach { event ->
             val current = event.downloadUri?.let(Uri::parse) ?: return@forEach
@@ -16,7 +17,9 @@ object StoredDownloadRepair {
             val reportedMime = runCatching { context.contentResolver.getType(current).orEmpty() }.getOrDefault("")
             val mime = SafStorage.detectMime(context, current, reportedMime)
             val desired = SafStorage.fileName("${event.productName()}-${event.boothId}", mime)
-            val needsRename = currentName != desired
+            // A numbered file belongs to the download manifest. Renaming it
+            // here would invalidate its URI on the next launch.
+            val needsRename = currentName != desired && db.downloadFiles().forEvent(event.eventId).isEmpty()
             val finalUri = if (!needsRename) current else runCatching {
                 DocumentsContract.renameDocument(context.contentResolver, current, desired)
             }.getOrNull() ?: current

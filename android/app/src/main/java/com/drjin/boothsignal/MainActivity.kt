@@ -1,6 +1,7 @@
 package com.drjin.boothsignal
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -318,7 +319,7 @@ private fun BoothSignalApp(
 private enum class MainTab { FEED, SETTINGS }
 
 @androidx.compose.runtime.Composable
-private fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context: android.content.Context, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier, activity: MainActivity) {
+internal fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context: android.content.Context, refreshing: Boolean, error: String?, onRefresh: () -> Unit, onOpen: (BoothEvent) -> Unit, onSkip: (BoothEvent) -> Unit, modifier: Modifier, activity: Activity) {
     val completedCount = events.count { it.state() == LocalState.COMPLETED }
     val activeCount = events.count { it.state() in setOf(LocalState.PENDING, LocalState.DOWNLOADING, LocalState.RETRY_WAIT) }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -367,7 +368,7 @@ private fun FeedScreen(events: List<BoothEvent>, settings: AppSettings, context:
                                 Text("BOOTH ${event.boothId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.height(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    StatusBadge(event.state(), context, settings)
+                                    StatusBadge(event, context, settings)
                                     Spacer(Modifier.weight(1f))
                                     if (event.state() != LocalState.COMPLETED) TextButton(onClick = { onSkip(event) }) { Text("건너뛰기") }
                                     Icon(Icons.Rounded.ChevronRight, contentDescription = "상품 자세히", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -410,7 +411,7 @@ private fun FeedSummaryCard(total: Int, completed: Int, active: Int, refreshing:
 }
 
 @androidx.compose.runtime.Composable
-private fun AppUpdateBanner(update: AppUpdateInfo, activity: MainActivity) {
+private fun AppUpdateBanner(update: AppUpdateInfo, activity: Activity) {
     val required = update.minimumVersionCode?.let { BuildConfig.VERSION_CODE < it } == true
     Card(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -440,7 +441,8 @@ private fun AppUpdateBanner(update: AppUpdateInfo, activity: MainActivity) {
 }
 
 @androidx.compose.runtime.Composable
-private fun StatusBadge(state: LocalState, context: android.content.Context, settings: AppSettings) {
+private fun StatusBadge(event: BoothEvent, context: android.content.Context, settings: AppSettings) {
+    val state = event.state()
     val colors = MaterialTheme.colorScheme
     val (background, foreground) = when (state) {
         LocalState.COMPLETED -> colors.tertiary.copy(alpha = 0.16f) to colors.tertiary
@@ -460,7 +462,7 @@ private fun StatusBadge(state: LocalState, context: android.content.Context, set
             )
             Text(stateLabel(state), color = foreground, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
-        downloadStatusDetail(context, state, settings)?.let {
+        downloadStatusDetail(context, event, settings)?.let {
             Text(
                 it,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -483,7 +485,7 @@ private fun DetailScreen(event: BoothEvent, vm: MainViewModel, activity: MainAct
         Text("BOOTH 상품 번호 ${event.boothId}")
         Text("감지 시각 ${friendlyTime(event.detectedAt)}")
         Text("상태: ${stateLabel(event.state())}")
-        downloadStatusDetail(context, event.state(), settings)?.let {
+        downloadStatusDetail(context, event, settings)?.let {
             Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
         Button(onClick = { if (activity != null) vm.openExternal(event, activity) }) { Text("BOOTH 상품 페이지 열기") }
@@ -568,7 +570,7 @@ private fun SettingsScreen(settings: AppSettings, vm: MainViewModel, activity: M
         Text("앱 동작을 내 환경에 맞게 설정할 수 있습니다.", style = MaterialTheme.typography.bodyMedium)
 
         SettingsSection("알림과 피드 동기화", "새 무료 상품을 확인하는 방식입니다.") {
-            SettingRow("새 상품 알림", "새 신호가 오면 알림을 표시합니다.", settings.notifications, onChange = { enabled ->
+            SettingRow("알림 받기", "새 상품과 앱 업데이트, 로그인 및 다운로드 주소 오류를 알립니다.", settings.notifications, onChange = { enabled ->
                 vm.setNotifications(enabled)
                 if (enabled) activity?.requestNotificationPermission()
             })

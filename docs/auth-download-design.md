@@ -18,9 +18,10 @@ downloads.
 
 ## Download boundary
 
-Only URLs whose parsed host is exactly `booth.pm` or `downloads.booth.pm`, scheme
-is HTTPS, port is the default/443, and which contain no userinfo or fragment may
-be opened or queued. AirDrop URLs, arbitrary redirect hosts, and server-provided
+Only BOOTH HTTPS URLs with the default port or 443 and no userinfo or fragment
+may be opened or queued. File transfers also accept numbered BOOTH CDN hosts
+and exact BOOTH subdomains in `downloadHosts`. The resolver checks each
+redirect and sends no session to a CDN. AirDrop URLs, arbitrary redirect hosts, and server-provided
 download tokens are rejected. A resolved file URL is used only in memory to
 create a local download request; it is never sent to the server.
 

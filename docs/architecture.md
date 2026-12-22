@@ -111,8 +111,10 @@ snapshot and does not apply a local signal lifetime.
   rule.
   If the page requires JavaScript to reveal a link, the background job fails
   closed and does not guess or follow a non-BOOTH URL. Direct downloads are
-  restricted to `booth.pm` and `downloads.booth.pm`; HTTP redirects are
-  disabled during resolution.
+  restricted to `booth.pm`, `downloads.booth.pm`, numbered `sN.booth.pm`
+  and `cdn-sN.booth.pm` hosts, and exact BOOTH subdomains in the feed's
+  `downloadHosts` list. The resolver validates each hop and omits cookies
+  from redirected requests and CDN probes.
 - Manual refresh is always available. Periodic work runs only when enabled and
   uses an unmetered network constraint when Wi-Fi-only is selected.
 - Room stores event metadata and local state: `pending`, `opened`, `skipped`,

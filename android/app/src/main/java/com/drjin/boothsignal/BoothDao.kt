@@ -32,6 +32,9 @@ interface BoothDao {
     @Query("UPDATE events SET localState = :state WHERE eventId = :id")
     suspend fun setState(id: String, state: String)
 
+    @Query("UPDATE events SET localState = 'PENDING' WHERE eventId = :id AND localState = 'FAILED' AND NOT EXISTS (SELECT 1 FROM download_files WHERE eventId = :id)")
+    suspend fun retryUnresolved(id: String): Int
+
     @Query("SELECT * FROM events WHERE sourcePageId = :sourcePageId AND localState = 'COMPLETED' ORDER BY detectedAt ASC, eventId ASC")
     suspend fun completedBySource(sourcePageId: String): List<BoothEvent>
 

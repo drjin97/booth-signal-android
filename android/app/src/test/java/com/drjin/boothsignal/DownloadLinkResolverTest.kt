@@ -6,6 +6,30 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class DownloadLinkResolverTest {
+    @Test fun resolvesNewShardsAndRecoversOnlyAfterTheBlockedHostIsAllowed() {
+        val source = "https://booth.pm/downloadables/123"
+        val file = "https://cdn-s6.booth.pm/file?example=1"
+        assertEquals(file, BoothDownloadLinkResolver.redirectTarget(source, file, emptySet()))
+        val next = "https://edge.booth.pm/file?example=2"
+        val unknown = assertThrows(BoothDownloadHostException::class.java) {
+            BoothDownloadLinkResolver.redirectTarget(source, next, emptySet())
+        }
+        val failure = DownloadFailure.from(unknown)
+        assertEquals("edge.booth.pm", failure.host)
+        assertTrue(shouldRecover(null, emptySet()))
+        assertTrue(!shouldRecover(failure, setOf("other.booth.pm")))
+        val allowed = setOf("edge.booth.pm")
+        assertTrue(shouldRecover(failure, allowed))
+        assertEquals(next, BoothDownloadLinkResolver.redirectTarget(source, next, allowed))
+        val login = assertThrows(BoothAuthenticationException::class.java) {
+            BoothDownloadLinkResolver.redirectTarget(source, "/users/sign_in", allowed)
+        }
+        assertTrue(!shouldRecover(DownloadFailure.from(login), allowed))
+        assertThrows(BoothDownloadHostException::class.java) {
+            BoothDownloadLinkResolver.redirectTarget(file, "//untrusted.example/download", allowed)
+        }
+    }
+
     @Test fun ignoresOrdinaryBoothLinksAndPwaManifest() {
         val html = """
             <link rel="manifest" href="/manifest.json">

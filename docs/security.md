@@ -18,6 +18,8 @@ notification permission only when the user enables notifications in Settings.
 The WebView is an explicit login screen that permits the external identity
 providers shown by pixiv; no Accessibility component is declared. Background download resolution fails
 closed when BOOTH requires JavaScript or returns no allowed direct link. Direct
-download links are restricted to exactly `booth.pm` or `downloads.booth.pm`,
-and page/direct-link HTTP redirects are disabled and rejected before a cookie
-is used.
+download links are restricted to `booth.pm`, `downloads.booth.pm`, numbered
+`sN` and `cdn-sN` hosts under `booth.pm`, and exact BOOTH subdomains in
+`downloadHosts`. Each redirect target is validated before the next request.
+The resolver sends no session cookie on redirects or to additional CDN hosts.
+Failure records keep a reason, timestamp and optional BOOTH hostname.
